@@ -1,4 +1,3 @@
--- Active: 1789414549090@@127.0.0.1@3306@trainingtracker
 CREATE TABLE Members (
     member_id INT AUTO_INCREMENT PRIMARY KEY,
     member_name VARCHAR(100) NOT NULL,
@@ -21,7 +20,8 @@ ADD COLUMN updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIME
 ALTER TABLE members ADD COLUMN is_active BOOLEAN DEFAULT TRUE;
 
 -- Chnage batch_id constraint from NOT NULL to NULLABLE
-ALTER TABLE Members MODIFY batch_id INT NULL;
+ALTER TABLE Members 
+MODIFY batch_id INT NULL;
 
 -- Example query of rename table
 RENAME TABLE members TO members_training;

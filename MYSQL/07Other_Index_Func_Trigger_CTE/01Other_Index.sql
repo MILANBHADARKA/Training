@@ -16,6 +16,8 @@ CREATE INDEX idx_member_role ON Members (role_id);
 
 
 
+
+
 -- Progress table --
 -- Most common dashboard query: "Show all Completed topics"
 CREATE INDEX idx_progress_status ON Progress (status);
@@ -57,3 +59,15 @@ CREATE INDEX idx_topic_module ON Topics (module_id);
 
 -- Composite Index
 CREATE INDEX idx_progress_member_topic ON Progress (member_id, topic_id);
+
+
+CREATE INDEX idx_progress_completed on Progress(completed_on);
+ALTER TABLE PROGRESS
+DROP INDEX idx_progress_completed;
+
+
+-- Primary Key Index
+-- Unique Index
+-- Normal Index/Secondary Index/Ordinary Index
+-- Composite Index
+

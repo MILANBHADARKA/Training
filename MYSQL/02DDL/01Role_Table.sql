@@ -4,3 +4,5 @@ CREATE TABLE Roles (
 );
 
 DESCRIBE Roles;
+
+SELECT * FROM Roles;

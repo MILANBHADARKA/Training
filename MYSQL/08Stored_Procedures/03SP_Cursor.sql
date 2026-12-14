@@ -1,5 +1,7 @@
 -- CURSOR:
 
+USE trainingtracker;
+
 -- 1. Auto-populate Discussion reminder for each member who has "Not Started" topics.
 -- Use case: Trainer clicks "Send Reminder" for a batch -> a reminder discussion 
 -- message is inserted for every member who still hasn't started their assigned topics.
@@ -53,6 +55,14 @@ END$$
 DELIMITER ;
 
 CALL SendTopicReminders(1);
+
+SELECT * FROM discussions;
+SELECT * FROM progress;
+UPDATE progress SET status="Not Started" where progress_id=8;
+UPDATE progress SET status="Not Started" where progress_id=10;
+
+
+
 
 
 -- 2. Auto-Reject overdue "In Progress" topics after a deadline.

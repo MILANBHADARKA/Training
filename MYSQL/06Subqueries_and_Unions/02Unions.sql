@@ -32,7 +32,7 @@ FROM Progress p
     JOIN Members m ON p.sr_reconciler_id = m.member_id
 WHERE
     p.topic_id = 1;
-
+    
 
 -- Generate a combined report of all Pending tasks for a specific user (User ID 2).
 -- Use case: User logs in, clicks the notification bell, and sees a list of things they need to do.
