@@ -73,3 +73,7 @@ public class RawSqlCrudDemo
         Console.WriteLine($" -> Awarded 1 bonus score point. Rows affected: {affected}");
     }
 }
+
+// sqllist
+// sqlscalar
+// sqlexecutesql

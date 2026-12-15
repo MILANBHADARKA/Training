@@ -17,7 +17,7 @@ namespace BasicApiDemoFramework.Data
         /// <summary>
         /// Connection string targeting the isolated demo database.
         /// </summary>
-        public const string ConnectionString = "Server=localhost;Database=training_demo_api_db;Uid=root;Pwd=root;";
+        public const string ConnectionString = "Server=localhost;Database=training_demo_api_db;Uid=Admin;Pwd=gs@123;";
 
         /// <summary>
         /// Singleton OrmLite connection factory instance.

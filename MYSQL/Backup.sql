@@ -240,7 +240,7 @@ UNLOCK TABLES;
 /*!50003 SET @saved_sql_mode       = @@sql_mode */ ;
 /*!50003 SET sql_mode              = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION' */ ;
 DELIMITER ;;
-/*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `trg_progress_completed` BEFORE UPDATE ON `progress` FOR EACH ROW BEGIN
+/*!50003 CREATE*/ /*!50017 DEFINER=`Admin`@`localhost`*/ /*!50003 TRIGGER `trg_progress_completed` BEFORE UPDATE ON `progress` FOR EACH ROW BEGIN
     -- 1. Completion date & stage reset when topic status changes
     IF NEW.status = 'Completed' AND OLD.status <> 'Completed' THEN
         SET NEW.completed_on = CURRENT_DATE();
@@ -375,7 +375,7 @@ SET character_set_client = @saved_cs_client;
 /*!50003 SET @saved_sql_mode       = @@sql_mode */ ;
 /*!50003 SET sql_mode              = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION' */ ;
 DELIMITER ;;
-CREATE DEFINER=`root`@`localhost` FUNCTION `FormatHours`(decimal_hours DECIMAL(5,2)) RETURNS varchar(20) CHARSET utf8mb4
+CREATE DEFINER=`Admin`@`localhost` FUNCTION `FormatHours`(decimal_hours DECIMAL(5,2)) RETURNS varchar(20) CHARSET utf8mb4
     DETERMINISTIC
 BEGIN
     DECLARE whole_hours INT;
@@ -403,7 +403,7 @@ DELIMITER ;
 /*!50003 SET @saved_sql_mode       = @@sql_mode */ ;
 /*!50003 SET sql_mode              = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION' */ ;
 DELIMITER ;;
-CREATE DEFINER=`root`@`localhost` PROCEDURE `GetCompletionPercentage`(
+CREATE DEFINER=`Admin`@`localhost` PROCEDURE `GetCompletionPercentage`(
     IN  p_member_id INT,
     OUT p_percentage DECIMAL(5,2)
 )
@@ -438,7 +438,7 @@ DELIMITER ;
 /*!50003 SET @saved_sql_mode       = @@sql_mode */ ;
 /*!50003 SET sql_mode              = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION' */ ;
 DELIMITER ;;
-CREATE DEFINER=`root`@`localhost` PROCEDURE `GetMemberProgressReport`(IN p_member_id INT)
+CREATE DEFINER=`Admin`@`localhost` PROCEDURE `GetMemberProgressReport`(IN p_member_id INT)
 BEGIN
     SELECT 
         mo.module_name,
@@ -470,7 +470,7 @@ DELIMITER ;
 /*!50003 SET @saved_sql_mode       = @@sql_mode */ ;
 /*!50003 SET sql_mode              = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION' */ ;
 DELIMITER ;;
-CREATE DEFINER=`root`@`localhost` PROCEDURE `GetMembersByBatch`(IN p_batch_id INT)
+CREATE DEFINER=`Admin`@`localhost` PROCEDURE `GetMembersByBatch`(IN p_batch_id INT)
 BEGIN
     SELECT 
         m.member_id,
@@ -497,7 +497,7 @@ DELIMITER ;
 /*!50003 SET @saved_sql_mode       = @@sql_mode */ ;
 /*!50003 SET sql_mode              = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION' */ ;
 DELIMITER ;;
-CREATE DEFINER=`root`@`localhost` PROCEDURE `RegisterMember`(
+CREATE DEFINER=`Admin`@`localhost` PROCEDURE `RegisterMember`(
     IN p_name     VARCHAR(100),
     IN p_email    VARCHAR(100),
     IN p_password VARCHAR(255),
@@ -532,7 +532,7 @@ DELIMITER ;
 /*!50003 SET @saved_sql_mode       = @@sql_mode */ ;
 /*!50003 SET sql_mode              = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION' */ ;
 DELIMITER ;;
-CREATE DEFINER=`root`@`localhost` PROCEDURE `SendTopicReminders`(IN p_batch_id INT)
+CREATE DEFINER=`Admin`@`localhost` PROCEDURE `SendTopicReminders`(IN p_batch_id INT)
 BEGIN
     -- Variables to hold values fetched by the cursor
     DECLARE v_member_id   INT;
@@ -595,7 +595,7 @@ DELIMITER ;
 /*!50001 SET character_set_results     = utf8mb4 */;
 /*!50001 SET collation_connection      = utf8mb4_0900_ai_ci */;
 /*!50001 CREATE ALGORITHM=UNDEFINED */
-/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */
+/*!50013 DEFINER=`Admin`@`localhost` SQL SECURITY DEFINER */
 /*!50001 VIEW `vw_memberprogressdashboard` AS select `m`.`member_id` AS `member_id`,`m`.`member_name` AS `member_name`,coalesce(`b`.`batch_name`,'Unassigned') AS `batch_name`,`mo`.`module_name` AS `module_name`,`t`.`topic_name` AS `topic_name`,`p`.`status` AS `status`,`p`.`hours_spent` AS `hours_spent`,`t`.`target_hours` AS `target_hours`,`p`.`jr_reconcile` AS `jr_reconcile`,`p`.`sr_reconcile` AS `sr_reconcile` from ((((`progress` `p` join `members` `m` on((`p`.`member_id` = `m`.`member_id`))) left join `batches` `b` on((`m`.`batch_id` = `b`.`batch_id`))) join `topics` `t` on((`p`.`topic_id` = `t`.`topic_id`))) join `modules` `mo` on((`t`.`module_id` = `mo`.`module_id`))) where ((`m`.`is_active` = 1) and (`mo`.`is_active` = 1) and (`t`.`is_active` = 1)) */;
 /*!50001 SET character_set_client      = @saved_cs_client */;
 /*!50001 SET character_set_results     = @saved_cs_results */;
