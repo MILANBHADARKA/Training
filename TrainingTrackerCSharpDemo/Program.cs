@@ -143,7 +143,7 @@ namespace TrainingTrackerCSharpDemo
             Console.WriteLine("  6. Create Batch / Module / Topic");
             Console.WriteLine("  7. Assign Module to Batch (batch_modules + Progress Seeding)");
             Console.WriteLine(" [Analytics & Discussions - All Roles]");
-            Console.WriteLine("  8. Completion Dashboard (2D GROUP BY: Member x Module %)");
+            Console.WriteLine("  8. Completion Dashboard");
             Console.WriteLine("  9. Batch Doubt & Discussion Threads (View / Ask / Reply)");
             Console.WriteLine(" [Session]");
             Console.WriteLine(" 10. Logout / Switch User");
@@ -482,7 +482,7 @@ namespace TrainingTrackerCSharpDemo
                 foreach (var d in threads)
                 {
                     string indent = d.ParentId.HasValue ? $"    -> Reply to #{d.ParentId}" : $"Thread #{d.DiscussionId}";
-                    string topicTag = string.IsNullOrWhiteSpace(d.TopicName) ? "General" : d.TopicName;
+                    string topicTag = string.IsNullOrWhiteSpace(d.TopicName) ? "General" : d.TopicName!;
                     Console.WriteLine($"  {indent} [{d.AuthorName} ({d.AuthorRole}) | Topic: {topicTag}]: {d.Message}");
                 }
             }

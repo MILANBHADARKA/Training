@@ -38,13 +38,17 @@ namespace TrainingTrackerCSharpDemo.Helpers
                 throw new ArgumentException("Password cannot be empty.", nameof(plainPassword));
             }
 
-            byte[] salt = RandomNumberGenerator.GetBytes(SaltSize);
-            byte[] hash = Rfc2898DeriveBytes.Pbkdf2(
-                plainPassword,
-                salt,
-                Iterations,
-                HashAlgorithmName.SHA256,
-                HashSize);
+            byte[] salt = new byte[SaltSize];
+            using (var rng = RandomNumberGenerator.Create())
+            {
+                rng.GetBytes(salt);
+            }
+
+            byte[] hash;
+            using (var pbkdf2 = new Rfc2898DeriveBytes(plainPassword, salt, Iterations, HashAlgorithmName.SHA256))
+            {
+                hash = pbkdf2.GetBytes(HashSize);
+            }
 
             return $"{Iterations}.{Convert.ToBase64String(salt)}.{Convert.ToBase64String(hash)}";
         }
@@ -57,7 +61,7 @@ namespace TrainingTrackerCSharpDemo.Helpers
         /// Process Logic:
         /// 1. Splits stored hash into iterations, salt bytes, and expected hash bytes.
         /// 2. Re-derives hash from candidate password using stored salt and iterations.
-        /// 3. Compares hashes using CryptographicOperations.FixedTimeEquals to block timing attacks.
+        /// 3. Compares hashes in constant time to block timing attacks.
         /// </remarks>
         /// <param name="plainPassword">Candidate password submitted during login.</param>
         /// <param name="storedHash">Stored hash string from database.</param>
@@ -78,14 +82,40 @@ namespace TrainingTrackerCSharpDemo.Helpers
             byte[] salt = Convert.FromBase64String(parts[1]);
             byte[] expectedHash = Convert.FromBase64String(parts[2]);
 
-            byte[] actualHash = Rfc2898DeriveBytes.Pbkdf2(
-                plainPassword,
-                salt,
-                iterations,
-                HashAlgorithmName.SHA256,
-                expectedHash.Length);
+            byte[] actualHash;
+            using (var pbkdf2 = new Rfc2898DeriveBytes(plainPassword, salt, iterations, HashAlgorithmName.SHA256))
+            {
+                actualHash = pbkdf2.GetBytes(expectedHash.Length);
+            }
 
-            return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
+            return FixedTimeEquals(actualHash, expectedHash);
+        }
+
+        /// <summary>
+        /// Compares two byte arrays in constant time without early exit on mismatch.
+        /// </summary>
+        /// <remarks>
+        /// Called from: PasswordHelper.VerifyPassword()
+        /// Process Logic:
+        /// 1. XORs each byte pair across the entire length so execution time stays uniform.
+        /// </remarks>
+        /// <param name="left">Computed hash bytes.</param>
+        /// <param name="right">Stored hash bytes.</param>
+        /// <returns>True when both byte arrays match identically.</returns>
+        private static bool FixedTimeEquals(byte[] left, byte[] right)
+        {
+            if (left.Length != right.Length)
+            {
+                return false;
+            }
+
+            int diff = 0;
+            for (int i = 0; i < left.Length; i++)
+            {
+                diff |= left[i] ^ right[i];
+            }
+
+            return diff == 0;
         }
     }
 }

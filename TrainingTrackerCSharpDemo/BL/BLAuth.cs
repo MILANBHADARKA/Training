@@ -150,7 +150,7 @@ namespace TrainingTrackerCSharpDemo.BL
                 Password = PasswordHelper.HashPassword(dto.Password),
                 RoleId = dto.RoleId,
                 BatchId = dto.BatchId,
-                PhoneNo = string.IsNullOrWhiteSpace(dto.PhoneNo) ? null : dto.PhoneNo.Trim(),
+                PhoneNo = string.IsNullOrWhiteSpace(dto.PhoneNo) ? null : dto.PhoneNo!.Trim(),
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow

@@ -32,10 +32,10 @@ namespace TrainingTrackerCSharpDemo.Models.DTO
         /// <summary>
         /// Gets or sets assigned security role name (Admin, Reconciler, Trainee).
         /// </summary>
-        public string RoleName { get; set; } = string.Empty;
+        public string RoleName { get; set; } = string.Empty;      
 
         /// <summary>
-        /// Gets or sets assigned batch ID if applicable.
+        /// Gets or sets assigned batch ID if applicable(for Trainee).
         /// </summary>
         public int? BatchId { get; set; }
     }
@@ -182,7 +182,7 @@ namespace TrainingTrackerCSharpDemo.Models.DTO
         /// Gets or sets parent module ID.
         /// </summary>
         [Range(1, int.MaxValue, ErrorMessage = "Valid ModuleId is required.")]
-        public int ModuleId { get; set; }
+        public int ModuleId { get; set; }           
 
         /// <summary>
         /// Gets or sets topic name.

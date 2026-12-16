@@ -161,7 +161,7 @@ namespace TrainingTrackerCSharpDemo.BL
             {
                 ModuleId = dto.ModuleId,
                 ModuleName = dto.ModuleName.Trim(),
-                Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim(),
+                Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description!.Trim(),
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow

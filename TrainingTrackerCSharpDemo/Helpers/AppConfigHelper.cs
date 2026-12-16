@@ -32,7 +32,7 @@ namespace TrainingTrackerCSharpDemo.Helpers
             {
                 throw new ConfigurationErrorsException("Connection string 'TrainingTrackerDb' is missing in App.config.");
             }
-            return conn;
+            return conn!;
         }
 
         /// <summary>
@@ -50,7 +50,7 @@ namespace TrainingTrackerCSharpDemo.Helpers
         public static string GetServerConnectionString()
         {
             string fullConn = GetConnectionString();
-            var parts = fullConn.Split(';', StringSplitOptions.RemoveEmptyEntries);
+            string[] parts = fullConn.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
             var filtered = new System.Collections.Generic.List<string>();
 
             foreach (string part in parts)
