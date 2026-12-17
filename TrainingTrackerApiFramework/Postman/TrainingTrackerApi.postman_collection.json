@@ -1,0 +1,353 @@
+{
+  "info": {
+    "_postman_id": "9f8c2a11-7714-4e20-9a10-558899aabbcc",
+    "name": "TrainingTracker API Framework (CL/BL/Db)",
+    "description": "Complete Postman collection for TrainingTrackerApiFramework (.NET Framework 4.8).\nAuthor: Milan Bhadarka\nResponse Envelope: { isError, message, data }",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5050",
+      "type": "string"
+    },
+    {
+      "key": "jwt_token",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Auth (PBKDF2 + JWT)",
+      "item": [
+        {
+          "name": "Login - Admin (Auto-captures JWT)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+                  "var json = pm.response.json();",
+                  "pm.test(\"isError is false\", function () { pm.expect(json.isError).to.eql(false); });",
+                  "if (json.data && json.data.token) {",
+                  "    pm.collectionVariables.set(\"jwt_token\", json.data.token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"milan@example.com\",\n  \"password\": \"admin123\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] }
+          }
+        },
+        {
+          "name": "Login - Reconciler",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+                  "var json = pm.response.json();",
+                  "if (json.data && json.data.token) { pm.collectionVariables.set(\"jwt_token\", json.data.token); }"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"reconciler@example.com\",\n  \"password\": \"pass123\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] }
+          }
+        },
+        {
+          "name": "Login - Trainee",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+                  "var json = pm.response.json();",
+                  "if (json.data && json.data.token) { pm.collectionVariables.set(\"jwt_token\", json.data.token); }"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"trainee@example.com\",\n  \"password\": \"pass123\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] }
+          }
+        },
+        {
+          "name": "Register New Trainee (Transactional Progress Seed)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"memberName\": \"Kiran Trainee\",\n  \"email\": \"kiran@example.com\",\n  \"password\": \"pass123\",\n  \"roleId\": 3,\n  \"batchId\": 1,\n  \"phoneNo\": \"+91-9898989898\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/auth/register", "host": ["{{baseUrl}}"], "path": ["api", "auth", "register"] }
+          }
+        },
+        {
+          "name": "Get Current User Claims (/me)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwt_token}}" }],
+            "url": { "raw": "{{baseUrl}}/api/auth/me", "host": ["{{baseUrl}}"], "path": ["api", "auth", "me"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Batches (V1, V2, Paged & Batch-Module)",
+      "item": [
+        {
+          "name": "Get Active Batches (V1 - Cached + ETag)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/batches", "host": ["{{baseUrl}}"], "path": ["api", "v1", "batches"] }
+          }
+        },
+        {
+          "name": "Get Paged Batches (DevExtreme Server-Side)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwt_token}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/batches/paged?page=1&pageSize=10&sortBy=batchName&sortDesc=false",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "batches", "paged"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "pageSize", "value": "10" },
+                { "key": "sortBy", "value": "batchName" },
+                { "key": "sortDesc", "value": "false" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Enriched Batches (V2 Contract)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v2/batches", "host": ["{{baseUrl}}"], "path": ["api", "v2", "batches"] }
+          }
+        },
+        {
+          "name": "Create Batch [Admin Only]",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"batchName\": \"2026 .NET Core & DevExtreme Batch-02\",\n  \"startDate\": \"2026-12-20T00:00:00Z\",\n  \"endDate\": \"2027-02-20T00:00:00Z\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/batches", "host": ["{{baseUrl}}"], "path": ["api", "v1", "batches"] }
+          }
+        },
+        {
+          "name": "Assign Module to Batch [Admin Only]",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"batchId\": 1,\n  \"moduleId\": 2\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/batches/assign-module", "host": ["{{baseUrl}}"], "path": ["api", "v1", "batches", "assign-module"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Modules & Topics",
+      "item": [
+        {
+          "name": "Get Active Modules",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwt_token}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/modules", "host": ["{{baseUrl}}"], "path": ["api", "v1", "modules"] }
+          }
+        },
+        {
+          "name": "Create Module [Admin Only]",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"moduleName\": \"DevExtreme & OOP JavaScript\",\n  \"description\": \"DataGrid server-side ops, forms, summaries, and OOP JS.\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/modules", "host": ["{{baseUrl}}"], "path": ["api", "v1", "modules"] }
+          }
+        },
+        {
+          "name": "Create Topic [Admin Only]",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"moduleId\": 2,\n  \"topicName\": \"DelegatingHandlers & Exception Pipeline\",\n  \"targetHours\": 3.5\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/modules/topics", "host": ["{{baseUrl}}"], "path": ["api", "v1", "modules", "topics"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Progress, Reconcile & 2D Dashboard",
+      "item": [
+        {
+          "name": "Get Paged Progress (DevExtreme Grid)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwt_token}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/progress/paged?page=1&pageSize=10&sortBy=progressId&sortDesc=false",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "progress", "paged"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "pageSize", "value": "10" },
+                { "key": "sortBy", "value": "progressId" },
+                { "key": "sortDesc", "value": "false" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Pending Reconciliations [Reconciler / Admin]",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwt_token}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/progress/pending", "host": ["{{baseUrl}}"], "path": ["api", "v1", "progress", "pending"] }
+          }
+        },
+        {
+          "name": "Get 2D Dashboard (Member x Module %)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwt_token}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/progress/dashboard", "host": ["{{baseUrl}}"], "path": ["api", "v1", "progress", "dashboard"] }
+          }
+        },
+        {
+          "name": "Update Progress Status [Trainee / Admin]",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"hoursSpent\": 6.0,\n  \"status\": \"Completed\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/progress/3/status", "host": ["{{baseUrl}}"], "path": ["api", "v1", "progress", "3", "status"] }
+          }
+        },
+        {
+          "name": "Reconcile Progress [Reconciler / Admin]",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tier\": \"Junior\",\n  \"decision\": \"Approved\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/progress/3/reconcile", "host": ["{{baseUrl}}"], "path": ["api", "v1", "progress", "3", "reconcile"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Discussions & Diagnostics",
+      "item": [
+        {
+          "name": "Get Discussion Threads",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwt_token}}" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/discussions?batchId=1", "host": ["{{baseUrl}}"], "path": ["api", "v1", "discussions"], "query": [{ "key": "batchId", "value": "1" }] }
+          }
+        },
+        {
+          "name": "Post Discussion Question or Reply",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"batchId\": 1,\n  \"topicId\": 3,\n  \"parentId\": 1,\n  \"message\": \"Thanks! Should sortBy column names always be whitelisted on the API?\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1/discussions", "host": ["{{baseUrl}}"], "path": ["api", "v1", "discussions"] }
+          }
+        },
+        {
+          "name": "Diagnostics Info (#if DEBUG)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/diagnostics/info", "host": ["{{baseUrl}}"], "path": ["api", "v1", "diagnostics", "info"] }
+          }
+        },
+        {
+          "name": "Diagnostics Cached Data (ETag / 304)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/diagnostics/cached-data", "host": ["{{baseUrl}}"], "path": ["api", "v1", "diagnostics", "cached-data"] }
+          }
+        },
+        {
+          "name": "Diagnostics Not Found Translation (404)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/diagnostics/not-found-exception", "host": ["{{baseUrl}}"], "path": ["api", "v1", "diagnostics", "not-found-exception"] }
+          }
+        }
+      ]
+    }
+  ]
+}
