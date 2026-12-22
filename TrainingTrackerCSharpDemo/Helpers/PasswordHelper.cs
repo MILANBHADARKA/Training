@@ -112,7 +112,7 @@ namespace TrainingTrackerCSharpDemo.Helpers
             int diff = 0;
             for (int i = 0; i < left.Length; i++)
             {
-                diff |= left[i] ^ right[i];
+                diff |= left[i] ^ right[i];           
             }
 
             return diff == 0;
