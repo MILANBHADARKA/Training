@@ -23,6 +23,10 @@ namespace TrainingTrackerApiCore.Controllers
     {
         private readonly BLAuth _blAuth;
 
+        /// <summary>
+        /// Initializes CLAuthController with DI-injected BLAuth service.
+        /// </summary>
+        /// <param name="blAuth">Authentication and member registration business logic.</param>
         public CLAuthController(BLAuth blAuth)
         {
             _blAuth = blAuth;
@@ -31,6 +35,14 @@ namespace TrainingTrackerApiCore.Controllers
         /// <summary>
         /// Authenticates user credentials (protected by Sliding Window rate limiter) and returns JWT.
         /// </summary>
+        /// <remarks>
+        /// Called from: Client HTTP POST /api/auth/login
+        /// Process Logic:
+        /// 1. Delegates credential verification and JWT signing to BLAuth.Authenticate().
+        /// 2. Returns standardized Response envelope with token and profile metadata.
+        /// </remarks>
+        /// <param name="dto">User email and password payload.</param>
+        /// <returns>HTTP 200 OK with dtoLoginResponse inside Response envelope.</returns>
         [HttpPost("login")]
         [AllowAnonymous]
         [EnableRateLimiting("LoginSlidingLimiter")]
@@ -43,6 +55,14 @@ namespace TrainingTrackerApiCore.Controllers
         /// <summary>
         /// Registers a new member account and seeds trainee progress rows atomically.
         /// </summary>
+        /// <remarks>
+        /// Called from: Client HTTP POST /api/auth/register
+        /// Process Logic:
+        /// 1. Calls BLAuth.RegisterMember() inside a DB transaction.
+        /// 2. Returns HTTP 201 Created with masked password in Response envelope.
+        /// </remarks>
+        /// <param name="dto">New member registration payload.</param>
+        /// <returns>HTTP 201 Created with newly registered Member entity.</returns>
         [HttpPost("register")]
         [AllowAnonymous]
         public IActionResult Register([FromBody] dtoRegisterMember dto)
@@ -54,6 +74,12 @@ namespace TrainingTrackerApiCore.Controllers
         /// <summary>
         /// Resolves active user identity claims from verified JWT token.
         /// </summary>
+        /// <remarks>
+        /// Called from: Client HTTP GET /api/auth/me
+        /// Process Logic:
+        /// 1. Reads NameIdentifier, Name, Email, Role, and batchId claims from HttpContext.User.
+        /// </remarks>
+        /// <returns>HTTP 200 OK with active user profile claims.</returns>
         [HttpGet("me")]
         [Authorize]
         public IActionResult GetCurrentUser()
@@ -74,6 +100,13 @@ namespace TrainingTrackerApiCore.Controllers
         /// <summary>
         /// Lists all active members with masked credentials (Reconciler or Admin policy).
         /// </summary>
+        /// <remarks>
+        /// Called from: Client HTTP GET /api/auth/members
+        /// Process Logic:
+        /// 1. Protected by 'ReconcilerOrAdmin' policy.
+        /// 2. Returns active members from BLAuth.GetAllActiveMembers() with masked passwords.
+        /// </remarks>
+        /// <returns>HTTP 200 OK with active Member list.</returns>
         [HttpGet("members")]
         [Authorize(Policy = "ReconcilerOrAdmin")]
         public IActionResult GetMembers()

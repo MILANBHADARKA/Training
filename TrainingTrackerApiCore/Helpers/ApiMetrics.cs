@@ -23,6 +23,7 @@ namespace TrainingTrackerApiCore.Helpers
         /// <summary>
         /// Initializes the Meter and instruments.
         /// </summary>
+        /// <param name="meterFactory">DI-managed IMeterFactory for creating scoped meters.</param>
         public ApiMetrics(IMeterFactory meterFactory)
         {
             Meter meter = meterFactory.Create(MeterName);
@@ -35,6 +36,12 @@ namespace TrainingTrackerApiCore.Helpers
         /// <summary>
         /// Records a completed HTTP request count and duration.
         /// </summary>
+        /// <remarks>
+        /// Called from: CorrelationIdMiddleware.InvokeAsync()
+        /// </remarks>
+        /// <param name="method">HTTP verb (GET, POST, etc.).</param>
+        /// <param name="statusCode">HTTP response status code.</param>
+        /// <param name="elapsedMs">Elapsed request duration in milliseconds.</param>
         public void RecordRequest(string method, int statusCode, double elapsedMs)
         {
             _requestCounter.Add(1, new KeyValuePair<string, object?>("method", method), new KeyValuePair<string, object?>("status", statusCode));
@@ -44,6 +51,10 @@ namespace TrainingTrackerApiCore.Helpers
         /// <summary>
         /// Increments the successful login metric counter.
         /// </summary>
+        /// <remarks>
+        /// Called from: BLAuth.Authenticate()
+        /// </remarks>
+        /// <param name="roleName">Authenticated member role name.</param>
         public void RecordLoginSuccess(string roleName)
         {
             _loginSuccessCounter.Add(1, new KeyValuePair<string, object?>("role", roleName));
@@ -52,6 +63,11 @@ namespace TrainingTrackerApiCore.Helpers
         /// <summary>
         /// Increments the reconciliation review counter.
         /// </summary>
+        /// <remarks>
+        /// Called from: BLProgress.Reconcile()
+        /// </remarks>
+        /// <param name="tier">Reconciliation tier ('Junior' or 'Senior').</param>
+        /// <param name="decision">Review decision ('Approved' or 'Rejected').</param>
         public void RecordReconciliation(string tier, string decision)
         {
             _reconcileCounter.Add(1, new KeyValuePair<string, object?>("tier", tier), new KeyValuePair<string, object?>("decision", decision));

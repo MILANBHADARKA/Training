@@ -21,6 +21,12 @@ namespace TrainingTrackerApiCore.BL
         private readonly DbDiscussion _dbDiscussion;
         private readonly ValidationHelper _validator;
 
+        /// <summary>
+        /// Initializes BLDiscussion with DI-managed connection factory, DbDiscussion, and validator.
+        /// </summary>
+        /// <param name="connHelper">Connection factory for OrmLite access.</param>
+        /// <param name="dbDiscussion">Async SQL helper for discussion thread queries.</param>
+        /// <param name="validator">DataAnnotations DTO validator.</param>
         public BLDiscussion(DbConnectionHelper connHelper, DbDiscussion dbDiscussion, ValidationHelper validator)
         {
             _connHelper = connHelper;
@@ -28,8 +34,29 @@ namespace TrainingTrackerApiCore.BL
             _validator = validator;
         }
 
+        /// <summary>
+        /// Retrieves active discussion threads, optionally filtered by batch.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLDiscussionController.GetThreads()
+        /// </remarks>
+        /// <param name="batchId">Optional batch ID filter.</param>
+        /// <returns>List of joined discussion view DTOs.</returns>
         public Task<List<dtoDiscussionView>> GetThreadsAsync(int? batchId = null) => _dbDiscussion.GetDiscussionThreadsAsync(batchId);
 
+        /// <summary>
+        /// Creates a root discussion message or threaded reply via the 6-stage BL lifecycle.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLDiscussionController.PostMessage()
+        /// Process Logic:
+        /// 1. ValidateBeforePresave(dto) -> Presave(dto, authorMemberId)
+        /// 2. ValidateBeforeSave(db, post) -> verifies batch, optional topic, and parent batch match
+        /// 3. Save(db, post) -> AfterSave(post)
+        /// </remarks>
+        /// <param name="dto">Discussion payload.</param>
+        /// <param name="authorMemberId">Authenticated author member ID.</param>
+        /// <returns>Saved Discussion POCO.</returns>
         public Discussion PostMessage(dtoDiscussion dto, int authorMemberId)
         {
             ValidateBeforePresave(dto);
@@ -44,8 +71,24 @@ namespace TrainingTrackerApiCore.BL
             return post;
         }
 
+        /// <summary>
+        /// Stage 1: Validates dtoDiscussion DataAnnotations.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLDiscussion.PostMessage()
+        /// </remarks>
+        /// <param name="dto">Discussion DTO to validate.</param>
         public void ValidateBeforePresave(dtoDiscussion dto) => _validator.ValidateOrThrow(dto);
 
+        /// <summary>
+        /// Stage 2: Maps dtoDiscussion and caller MemberId into a Discussion POCO.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLDiscussion.PostMessage()
+        /// </remarks>
+        /// <param name="dto">Validated discussion DTO.</param>
+        /// <param name="authorMemberId">Authenticated author ID.</param>
+        /// <returns>New Discussion entity.</returns>
         public Discussion Presave(dtoDiscussion dto, int authorMemberId)
         {
             return new Discussion
@@ -61,6 +104,14 @@ namespace TrainingTrackerApiCore.BL
             };
         }
 
+        /// <summary>
+        /// Stage 3: Ensures referenced batch, optional topic, and parent reply belong together.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLDiscussion.PostMessage()
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="post">Prepared Discussion POCO.</param>
         public void ValidateBeforeSave(IDbConnection db, Discussion post)
         {
             if (!db.Exists<Batch>(b => b.BatchId == post.BatchId && b.IsActive))
@@ -79,13 +130,35 @@ namespace TrainingTrackerApiCore.BL
             }
         }
 
+        /// <summary>
+        /// Stage 4: Inserts the Discussion row and captures its generated DiscussionId.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLDiscussion.PostMessage()
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="post">Discussion entity to insert.</param>
         public void Save(IDbConnection db, Discussion post)
         {
             post.DiscussionId = (int)db.Insert(post, selectIdentity: true);
         }
 
+        /// <summary>
+        /// Stage 5: Post-save hook reserved for notifications or real-time broadcast events.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLDiscussion.PostMessage()
+        /// </remarks>
+        /// <param name="post">Saved Discussion entity.</param>
         public void AfterSave(Discussion post) { }
 
+        /// <summary>
+        /// Stage 6 (Soft Delete): Marks an active discussion message inactive.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLDiscussionController.DeleteMessage()
+        /// </remarks>
+        /// <param name="discussionId">Target discussion ID.</param>
         public void Delete(int discussionId)
         {
             using var db = _connHelper.OpenOrmLiteConnection();

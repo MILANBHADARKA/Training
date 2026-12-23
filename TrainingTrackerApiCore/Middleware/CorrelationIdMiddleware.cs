@@ -18,6 +18,12 @@ namespace TrainingTrackerApiCore.Middleware
         private readonly ILogger<CorrelationIdMiddleware> _logger;
         private readonly ApiMetrics _metrics;
 
+        /// <summary>
+        /// Initializes CorrelationIdMiddleware with next delegate, structured logger, and ApiMetrics.
+        /// </summary>
+        /// <param name="next">Next middleware in the HTTP request pipeline.</param>
+        /// <param name="logger">Structured logger for HTTP summary entries.</param>
+        /// <param name="metrics">Application metrics recorder.</param>
         public CorrelationIdMiddleware(
             RequestDelegate next,
             ILogger<CorrelationIdMiddleware> logger,
@@ -31,6 +37,14 @@ namespace TrainingTrackerApiCore.Middleware
         /// <summary>
         /// Executes before and after downstream middlewares/endpoints.
         /// </summary>
+        /// <remarks>
+        /// Called from: ASP.NET Core HTTP request pipeline (Program.cs)
+        /// Process Logic:
+        /// 1. Reads incoming X-Correlation-Id header or generates a 12-char ID.
+        /// 2. Registers OnStarting callback to stamp X-Correlation-Id and X-Elapsed-Ms response headers.
+        /// 3. Opens ILogger BeginScope with CorrelationId, awaits next middleware, then records metrics and log.
+        /// </remarks>
+        /// <param name="context">Current HTTP context.</param>
         public async Task InvokeAsync(HttpContext context)
         {
             string correlationId = context.Request.Headers["X-Correlation-Id"].FirstOrDefault()

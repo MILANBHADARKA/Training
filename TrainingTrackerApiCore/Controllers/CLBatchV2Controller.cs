@@ -18,11 +18,25 @@ namespace TrainingTrackerApiCore.Controllers
     {
         private readonly BLBatch _blBatch;
 
+        /// <summary>
+        /// Initializes CLBatchV2Controller with DI-injected BLBatch service.
+        /// </summary>
+        /// <param name="blBatch">Training batch business logic.</param>
         public CLBatchV2Controller(BLBatch blBatch)
         {
             _blBatch = blBatch;
         }
 
+        /// <summary>
+        /// Retrieves enriched Version 2.0 batch summaries including trainee and module counts.
+        /// </summary>
+        /// <remarks>
+        /// Called from: Client HTTP GET /api/v2/batches
+        /// Process Logic:
+        /// 1. Delegates projection to BLBatch.GetAllBatchesV2().
+        /// 2. Runs side-by-side with v1.0 endpoint for backward compatibility.
+        /// </remarks>
+        /// <returns>HTTP 200 OK with dtoBatchV2 list.</returns>
         [HttpGet]
         public IActionResult GetAllV2()
         {

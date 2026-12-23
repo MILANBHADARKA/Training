@@ -25,6 +25,12 @@ namespace TrainingTrackerApiCore.BL
         private readonly IMemoryCache _cache;
         private readonly ValidationHelper _validator;
 
+        /// <summary>
+        /// Initializes BLModule with DI-managed connection factory, IMemoryCache, and validator.
+        /// </summary>
+        /// <param name="connHelper">Connection factory for OrmLite access.</param>
+        /// <param name="cache">In-memory cache for active module list.</param>
+        /// <param name="validator">DataAnnotations DTO validator.</param>
         public BLModule(DbConnectionHelper connHelper, IMemoryCache cache, ValidationHelper validator)
         {
             _connHelper = connHelper;
@@ -32,6 +38,13 @@ namespace TrainingTrackerApiCore.BL
             _validator = validator;
         }
 
+        /// <summary>
+        /// Retrieves all active syllabus modules using a 60-second IMemoryCache entry.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLModuleController.GetAllModules()
+        /// </remarks>
+        /// <returns>List of active Module POCOs.</returns>
         public List<Module> GetAllModules()
         {
             return _cache.GetOrCreate(AllModulesCacheKey, entry =>
@@ -42,12 +55,28 @@ namespace TrainingTrackerApiCore.BL
             }) ?? new List<Module>();
         }
 
+        /// <summary>
+        /// Retrieves a single active module by ID, or null if not found.
+        /// </summary>
+        /// <remarks>
+        /// Called from: TrainingMinimalEndpoints.MapTrainingMinimalEndpoints()
+        /// </remarks>
+        /// <param name="id">Module ID.</param>
+        /// <returns>Matching active Module POCO or null.</returns>
         public Module? GetById(int id)
         {
             using var db = _connHelper.OpenOrmLiteConnection();
             return db.Single<Module>(m => m.ModuleId == id && m.IsActive);
         }
 
+        /// <summary>
+        /// Retrieves active learning topics, optionally scoped to a specific module.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLModuleController.GetTopics(), TrainingMinimalEndpoints.MapTrainingMinimalEndpoints()
+        /// </remarks>
+        /// <param name="moduleId">Optional parent module filter.</param>
+        /// <returns>List of active Topic POCOs.</returns>
         public List<Topic> GetTopics(int? moduleId = null)
         {
             using var db = _connHelper.OpenOrmLiteConnection();
@@ -56,6 +85,17 @@ namespace TrainingTrackerApiCore.BL
                 : db.Select<Topic>(t => t.IsActive);
         }
 
+        /// <summary>
+        /// Creates a syllabus module through the transactional 6-stage BL lifecycle.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLModuleController.CreateModule(), TrainingMinimalEndpoints.MapTrainingMinimalEndpoints()
+        /// Process Logic:
+        /// 1. ValidateBeforePresave(dto) -> Presave(dto)
+        /// 2. ValidateBeforeSave(db, module) -> Save(db, module) -> AfterSave(db, module)
+        /// </remarks>
+        /// <param name="dto">Module payload DTO.</param>
+        /// <returns>Created Module POCO.</returns>
         public Module CreateModule(dtoModule dto)
         {
             ValidateBeforePresave(dto);
@@ -70,6 +110,17 @@ namespace TrainingTrackerApiCore.BL
             return module;
         }
 
+        /// <summary>
+        /// Creates a topic under a module and seeds Progress rows for assigned batch trainees.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLModuleController.CreateTopic()
+        /// Process Logic:
+        /// 1. ValidateBeforePresave(dto) -> Presave(dto)
+        /// 2. ValidateBeforeSave(db, topic) -> Save(db, topic) -> AfterSave(db, topic)
+        /// </remarks>
+        /// <param name="dto">Topic payload DTO.</param>
+        /// <returns>Created Topic POCO.</returns>
         public Topic CreateTopic(dtoTopic dto)
         {
             ValidateBeforePresave(dto);
@@ -84,9 +135,32 @@ namespace TrainingTrackerApiCore.BL
             return topic;
         }
 
+        /// <summary>
+        /// Stage 1 (Module): Validates dtoModule DataAnnotations.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLModule.CreateModule()
+        /// </remarks>
+        /// <param name="dto">Module DTO to validate.</param>
         public void ValidateBeforePresave(dtoModule dto) => _validator.ValidateOrThrow(dto);
+
+        /// <summary>
+        /// Stage 1 (Topic): Validates dtoTopic DataAnnotations.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLModule.CreateTopic()
+        /// </remarks>
+        /// <param name="dto">Topic DTO to validate.</param>
         public void ValidateBeforePresave(dtoTopic dto) => _validator.ValidateOrThrow(dto);
 
+        /// <summary>
+        /// Stage 2 (Module): Maps dtoModule to a Module POCO.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLModule.CreateModule()
+        /// </remarks>
+        /// <param name="dto">Validated module DTO.</param>
+        /// <returns>New Module entity.</returns>
         public Module Presave(dtoModule dto)
         {
             return new Module
@@ -100,6 +174,14 @@ namespace TrainingTrackerApiCore.BL
             };
         }
 
+        /// <summary>
+        /// Stage 2 (Topic): Maps dtoTopic to a Topic POCO.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLModule.CreateTopic()
+        /// </remarks>
+        /// <param name="dto">Validated topic DTO.</param>
+        /// <returns>New Topic entity.</returns>
         public Topic Presave(dtoTopic dto)
         {
             return new Topic
@@ -113,12 +195,28 @@ namespace TrainingTrackerApiCore.BL
             };
         }
 
+        /// <summary>
+        /// Stage 3 (Module): Ensures ModuleName is unique.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLModule.CreateModule()
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="module">Prepared Module POCO.</param>
         public void ValidateBeforeSave(IDbConnection db, Module module)
         {
             if (db.Exists<Module>(m => m.ModuleName == module.ModuleName && m.ModuleId != module.ModuleId))
                 throw new InvalidOperationException($"Module '{module.ModuleName}' already exists.");
         }
 
+        /// <summary>
+        /// Stage 3 (Topic): Ensures parent module is active and topic name is unique within it.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLModule.CreateTopic()
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="topic">Prepared Topic POCO.</param>
         public void ValidateBeforeSave(IDbConnection db, Topic topic)
         {
             if (!db.Exists<Module>(m => m.ModuleId == topic.ModuleId && m.IsActive))
@@ -128,18 +226,53 @@ namespace TrainingTrackerApiCore.BL
                 throw new InvalidOperationException($"Topic '{topic.TopicName}' already exists inside Module #{topic.ModuleId}.");
         }
 
+        /// <summary>
+        /// Stage 4 (Module): Inserts Module record and captures generated ModuleId.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLModule.CreateModule()
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="module">Module entity to insert.</param>
         public void Save(IDbConnection db, Module module)
         {
             module.ModuleId = (int)db.Insert(module, selectIdentity: true);
         }
 
+        /// <summary>
+        /// Stage 4 (Topic): Inserts Topic record and captures generated TopicId.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLModule.CreateTopic()
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="topic">Topic entity to insert.</param>
         public void Save(IDbConnection db, Topic topic)
         {
             topic.TopicId = (int)db.Insert(topic, selectIdentity: true);
         }
 
+        /// <summary>
+        /// Stage 5 (Module): Invalidates cached active module list.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLModule.CreateModule()
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="module">Saved Module entity.</param>
         public void AfterSave(IDbConnection db, Module module) => _cache.Remove(AllModulesCacheKey);
 
+        /// <summary>
+        /// Stage 5 (Topic): Seeds 'Not Started' Progress rows for trainees whose batches use this module.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLModule.CreateTopic()
+        /// Process Logic:
+        /// 1. Finds all batches mapped to topic.ModuleId.
+        /// 2. Inserts a default Progress record for each active trainee in those batches.
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="topic">Saved Topic entity.</param>
         public void AfterSave(IDbConnection db, Topic topic)
         {
             var batchIds = db.Select<BatchModule>(bm => bm.ModuleId == topic.ModuleId)
@@ -163,6 +296,13 @@ namespace TrainingTrackerApiCore.BL
             }
         }
 
+        /// <summary>
+        /// Stage 6 (Soft Delete): Deactivates an active module and clears the module cache.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLModuleController.DeleteModule()
+        /// </remarks>
+        /// <param name="moduleId">Target module ID.</param>
         public void Delete(int moduleId)
         {
             using var db = _connHelper.OpenOrmLiteConnection();

@@ -16,6 +16,10 @@ namespace TrainingTrackerApiCore.DB
     {
         private readonly DbConnectionHelper _connHelper;
 
+        /// <summary>
+        /// Initializes DbBatch with DI-injected connection factory.
+        /// </summary>
+        /// <param name="connHelper">MySQL connection factory.</param>
         public DbBatch(DbConnectionHelper connHelper)
         {
             _connHelper = connHelper;
@@ -24,6 +28,19 @@ namespace TrainingTrackerApiCore.DB
         /// <summary>
         /// Retrieves a server-side filtered, sorted, and paginated slice of active batches.
         /// </summary>
+        /// <remarks>
+        /// Called from: BLBatch.GetPagedBatchesAsync()
+        /// Process Logic:
+        /// 1. Clamps page/pageSize bounds and maps sortBy through an explicit column whitelist.
+        /// 2. Executes COUNT(*) and LIMIT/OFFSET parameterized SQL queries.
+        /// 3. Materializes rows into dtoPagedResult&lt;Batch&gt;.
+        /// </remarks>
+        /// <param name="page">1-based page number.</param>
+        /// <param name="pageSize">Records per page (clamped 1..100).</param>
+        /// <param name="search">Optional batch name LIKE filter.</param>
+        /// <param name="sortBy">Sort key (batchId, batchName, startDate, endDate).</param>
+        /// <param name="sortDesc">Sort descending flag.</param>
+        /// <returns>Paged batch result DTO.</returns>
         public async Task<dtoPagedResult<Batch>> GetPagedBatchesAsync(
             int page,
             int pageSize,

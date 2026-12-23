@@ -26,6 +26,10 @@ namespace TrainingTrackerApiCore.DB
         /// <summary>
         /// Initializes DbSchemaInitializer via DI.
         /// </summary>
+        /// <param name="connHelper">MySQL and OrmLite connection factory.</param>
+        /// <param name="dbOptions">Strongly typed database options containing TargetDatabase.</param>
+        /// <param name="passwordHelper">PBKDF2 password hasher for seeded accounts.</param>
+        /// <param name="logger">Structured logger for bootstrap diagnostics.</param>
         public DbSchemaInitializer(
             DbConnectionHelper connHelper,
             IOptions<DatabaseOptions> dbOptions,
@@ -41,6 +45,13 @@ namespace TrainingTrackerApiCore.DB
         /// <summary>
         /// Ensures database, tables, constraints, triggers, view, and seed rows exist.
         /// </summary>
+        /// <remarks>
+        /// Called from: Program.cs startup scope
+        /// Process Logic:
+        /// 1. Creates isolated target database if missing.
+        /// 2. Creates tables, CHECK constraints, trg_progress_completed trigger, and dashboard view.
+        /// 3. Invokes SeedInitialData() for idempotent baseline rows.
+        /// </remarks>
         public async Task InitializeAsync()
         {
             string dbName = _dbOptions.TargetDatabase;
@@ -228,6 +239,14 @@ WHERE m.is_active = 1
             SeedInitialData();
         }
 
+        /// <summary>
+        /// Executes a single DDL SQL statement asynchronously against the demo database.
+        /// </summary>
+        /// <remarks>
+        /// Called from: DbSchemaInitializer.InitializeAsync()
+        /// </remarks>
+        /// <param name="conn">Open MySQL connection.</param>
+        /// <param name="sql">DDL command text.</param>
         private static async Task ExecuteDdlAsync(MySqlConnection conn, string sql)
         {
             using var cmd = conn.CreateCommand();
@@ -235,6 +254,12 @@ WHERE m.is_active = 1
             await cmd.ExecuteNonQueryAsync();
         }
 
+        /// <summary>
+        /// Seeds baseline roles, batch, modules, topics, PBKDF2-hashed accounts, progress, and discussions idempotently.
+        /// </summary>
+        /// <remarks>
+        /// Called from: DbSchemaInitializer.InitializeAsync()
+        /// </remarks>
         private void SeedInitialData()
         {
             using var db = _connHelper.OpenOrmLiteConnection();

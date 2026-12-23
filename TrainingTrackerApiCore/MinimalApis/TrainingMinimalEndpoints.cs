@@ -22,6 +22,15 @@ namespace TrainingTrackerApiCore.MinimalApis
         /// <summary>
         /// Maps Minimal API endpoints for modules, ProblemDetails demo, polymorphic JSON, and health.
         /// </summary>
+        /// <remarks>
+        /// Called from: Program.cs startup pipeline configuration
+        /// Process Logic:
+        /// 1. Maps unauthenticated GET /api/minimal/health endpoint.
+        /// 2. Maps /api/v1/minimal/modules group with Authorization and GeneralApiLimiter.
+        /// 3. Maps GET /api/minimal/audit-events/sample showcasing System.Text.Json polymorphism + source gen.
+        /// </remarks>
+        /// <param name="app">Configured WebApplication host instance.</param>
+        /// <returns>The same WebApplication instance for fluent chaining.</returns>
         public static WebApplication MapTrainingMinimalEndpoints(this WebApplication app)
         {
             // 1. Simple unauthenticated health endpoint

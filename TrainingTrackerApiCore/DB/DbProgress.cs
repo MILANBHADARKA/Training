@@ -15,6 +15,10 @@ namespace TrainingTrackerApiCore.DB
     {
         private readonly DbConnectionHelper _connHelper;
 
+        /// <summary>
+        /// Initializes DbProgress with DI-injected connection factory.
+        /// </summary>
+        /// <param name="connHelper">MySQL connection factory.</param>
         public DbProgress(DbConnectionHelper connHelper)
         {
             _connHelper = connHelper;
@@ -23,6 +27,20 @@ namespace TrainingTrackerApiCore.DB
         /// <summary>
         /// Retrieves server-side filtered, sorted, and paginated progress rows.
         /// </summary>
+        /// <remarks>
+        /// Called from: BLProgress.GetPagedProgressAsync()
+        /// Process Logic:
+        /// 1. Applies dynamic parameterized filters (memberId, status, search) and whitelisted ORDER BY.
+        /// 2. Executes COUNT(*) and paged data SELECT inside a single connection.
+        /// </remarks>
+        /// <param name="page">1-based page number.</param>
+        /// <param name="pageSize">Records per page (clamped 1..100).</param>
+        /// <param name="memberId">Optional member ID filter.</param>
+        /// <param name="status">Optional progress status filter.</param>
+        /// <param name="search">Optional LIKE search term.</param>
+        /// <param name="sortBy">Sort key.</param>
+        /// <param name="sortDesc">Sort descending flag.</param>
+        /// <returns>Paged dtoProgressView result.</returns>
         public async Task<dtoPagedResult<dtoProgressView>> GetPagedProgressAsync(
             int page,
             int pageSize,
@@ -115,6 +133,10 @@ LIMIT @PageSize OFFSET @Offset;";
         /// <summary>
         /// Retrieves completed topic rows awaiting Junior or Senior reconciliation.
         /// </summary>
+        /// <remarks>
+        /// Called from: BLProgress.GetPendingReconciliationsAsync()
+        /// </remarks>
+        /// <returns>List of pending dtoProgressView items.</returns>
         public async Task<List<dtoProgressView>> GetPendingReconciliationsAsync()
         {
             var list = new List<dtoProgressView>();
@@ -156,6 +178,13 @@ ORDER BY p.progress_id;";
         /// <summary>
         /// Computes 2-dimensional GROUP BY completion % across Member x Module.
         /// </summary>
+        /// <remarks>
+        /// Called from: BLProgress.GetDashboardReportAsync()
+        /// Process Logic:
+        /// 1. Joins Trainees -&gt; batch_modules -&gt; modules -&gt; topics -&gt; LEFT JOIN progress.
+        /// 2. Groups by (member, module) and calculates completion percentage and hours totals.
+        /// </remarks>
+        /// <returns>List of dtoDashboardSummary rows.</returns>
         public async Task<List<dtoDashboardSummary>> GetDashboardMemberByModuleAsync()
         {
             var list = new List<dtoDashboardSummary>();
@@ -208,6 +237,16 @@ ORDER BY m.member_name, mo.module_id;";
             return list;
         }
 
+        /// <summary>
+        /// Binds optional memberId, status, and LIKE search parameters onto a MySqlCommand.
+        /// </summary>
+        /// <remarks>
+        /// Called from: DbProgress.GetPagedProgressAsync()
+        /// </remarks>
+        /// <param name="cmd">Target command instance.</param>
+        /// <param name="memberId">Optional member ID.</param>
+        /// <param name="status">Optional status string.</param>
+        /// <param name="search">Optional text search filter.</param>
         private static void BindFilterParams(MySqlCommand cmd, int? memberId, string? status, string? search)
         {
             if (memberId.HasValue) cmd.Parameters.AddWithValue("@MemberId", memberId.Value);
@@ -215,6 +254,14 @@ ORDER BY m.member_name, mo.module_id;";
             if (!string.IsNullOrWhiteSpace(search)) cmd.Parameters.AddWithValue("@Search", $"%{search.Trim()}%");
         }
 
+        /// <summary>
+        /// Maps the current MySqlDataReader row into a dtoProgressView DTO.
+        /// </summary>
+        /// <remarks>
+        /// Called from: DbProgress.GetPagedProgressAsync(), DbProgress.GetPendingReconciliationsAsync()
+        /// </remarks>
+        /// <param name="reader">Positioned MySQL data reader.</param>
+        /// <returns>Mapped dtoProgressView instance.</returns>
         private static dtoProgressView MapProgressView(MySqlDataReader reader)
         {
             return new dtoProgressView

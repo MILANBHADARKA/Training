@@ -26,6 +26,13 @@ namespace TrainingTrackerApiCore.BL
         private readonly IMemoryCache _cache;
         private readonly ValidationHelper _validator;
 
+        /// <summary>
+        /// Initializes BLBatch with DI-managed connection factory, DbBatch, IMemoryCache, and validator.
+        /// </summary>
+        /// <param name="connHelper">Connection factory for OrmLite access.</param>
+        /// <param name="dbBatch">Async parameterized SQL helper for batch paging.</param>
+        /// <param name="cache">In-memory cache for active batch list.</param>
+        /// <param name="validator">DataAnnotations DTO validator.</param>
         public BLBatch(
             DbConnectionHelper connHelper,
             DbBatch dbBatch,
@@ -38,6 +45,16 @@ namespace TrainingTrackerApiCore.BL
             _validator = validator;
         }
 
+        /// <summary>
+        /// Retrieves all active batches using a 60-second IMemoryCache entry.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLBatchController.GetAll()
+        /// Process Logic:
+        /// 1. Returns cached active batch list if available.
+        /// 2. Otherwise queries MySQL via OrmLite and caches for 60 seconds.
+        /// </remarks>
+        /// <returns>List of active Batch POCOs.</returns>
         public List<Batch> GetAllActive()
         {
             return _cache.GetOrCreate(AllBatchesCacheKey, entry =>
@@ -48,6 +65,16 @@ namespace TrainingTrackerApiCore.BL
             }) ?? new List<Batch>();
         }
 
+        /// <summary>
+        /// Builds enriched Version 2.0 batch projections including trainee counts and module counts.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLBatchV2Controller.GetAllV2()
+        /// Process Logic:
+        /// 1. Loads batches, active trainees, and batch_modules mappings.
+        /// 2. Projects each batch into dtoBatchV2 with computed BatchCode and StatusLabel.
+        /// </remarks>
+        /// <returns>List of enriched dtoBatchV2 records.</returns>
         public List<dtoBatchV2> GetAllBatchesV2()
         {
             using var db = _connHelper.OpenOrmLiteConnection();
@@ -71,6 +98,14 @@ namespace TrainingTrackerApiCore.BL
             }).ToList();
         }
 
+        /// <summary>
+        /// Retrieves a single active batch by primary key.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLBatchController.GetById()
+        /// </remarks>
+        /// <param name="id">Batch ID.</param>
+        /// <returns>Active Batch POCO.</returns>
         public Batch GetById(int id)
         {
             using var db = _connHelper.OpenOrmLiteConnection();
@@ -82,11 +117,39 @@ namespace TrainingTrackerApiCore.BL
             return batch;
         }
 
+        /// <summary>
+        /// Retrieves server-side paged, filtered, and sorted active batches.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLBatchController.GetPaged()
+        /// Process Logic:
+        /// 1. Delegates parameterized SQL LIMIT/OFFSET query to DbBatch.GetPagedBatchesAsync().
+        /// </remarks>
+        /// <param name="page">1-based page number.</param>
+        /// <param name="pageSize">Records per page.</param>
+        /// <param name="search">Optional batch name filter.</param>
+        /// <param name="sortBy">Sort key.</param>
+        /// <param name="sortDesc">Sort descending flag.</param>
+        /// <returns>Paged batch result DTO.</returns>
         public Task<dtoPagedResult<Batch>> GetPagedBatchesAsync(int page, int pageSize, string? search, string? sortBy, bool sortDesc)
         {
             return _dbBatch.GetPagedBatchesAsync(page, pageSize, search, sortBy, sortDesc);
         }
 
+        /// <summary>
+        /// Creates or updates a training batch through the transactional 6-stage BL lifecycle.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLBatchController.CreateBatch(), CLBatchController.UpdateBatch()
+        /// Process Logic:
+        /// 1. ValidateBeforePresave(dto)
+        /// 2. Presave(db, dto)
+        /// 3. ValidateBeforeSave(db, batch)
+        /// 4. Save(db, batch)
+        /// 5. AfterSave(db, batch) -> invalidates batch cache
+        /// </remarks>
+        /// <param name="dto">Batch create/update DTO.</param>
+        /// <returns>Saved Batch POCO.</returns>
         public Batch SaveBatch(dtoBatch dto)
         {
             ValidateBeforePresave(dto);
@@ -101,6 +164,19 @@ namespace TrainingTrackerApiCore.BL
             return batch;
         }
 
+        /// <summary>
+        /// Assigns a syllabus module to a batch and seeds Progress rows for enrolled trainees.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLBatchController.AssignModule()
+        /// Process Logic:
+        /// 1. ValidateBeforePresave(dto) -> Presave(dto)
+        /// 2. ValidateBeforeSave(db, mapping) -> verifies batch, module, and uniqueness
+        /// 3. Save(db, mapping) -> inserts batch_modules row
+        /// 4. AfterSave(db, mapping) -> seeds missing Progress rows for batch trainees
+        /// </remarks>
+        /// <param name="dto">Batch-module assignment DTO.</param>
+        /// <returns>Saved BatchModule POCO.</returns>
         public BatchModule AssignModule(dtoAssignBatchModule dto)
         {
             ValidateBeforePresave(dto);
@@ -115,6 +191,13 @@ namespace TrainingTrackerApiCore.BL
             return mapping;
         }
 
+        /// <summary>
+        /// Stage 1 (Batch): Validates dtoBatch DataAnnotations and date range ordering.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLBatch.SaveBatch()
+        /// </remarks>
+        /// <param name="dto">Batch DTO to validate.</param>
         public void ValidateBeforePresave(dtoBatch dto)
         {
             _validator.ValidateOrThrow(dto);
@@ -124,8 +207,24 @@ namespace TrainingTrackerApiCore.BL
             }
         }
 
+        /// <summary>
+        /// Stage 1 (Assign Module): Validates dtoAssignBatchModule DataAnnotations.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLBatch.AssignModule()
+        /// </remarks>
+        /// <param name="dto">Assignment DTO to validate.</param>
         public void ValidateBeforePresave(dtoAssignBatchModule dto) => _validator.ValidateOrThrow(dto);
 
+        /// <summary>
+        /// Stage 2 (Batch): Loads existing batch for update or creates a new Batch POCO.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLBatch.SaveBatch()
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="dto">Validated batch DTO.</param>
+        /// <returns>Mapped Batch POCO ready to save.</returns>
         public Batch Presave(IDbConnection db, dtoBatch dto)
         {
             Batch? existing = dto.BatchId > 0 ? db.SingleById<Batch>(dto.BatchId) : null;
@@ -142,6 +241,14 @@ namespace TrainingTrackerApiCore.BL
             return target;
         }
 
+        /// <summary>
+        /// Stage 2 (Assign Module): Maps dtoAssignBatchModule to a BatchModule POCO.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLBatch.AssignModule()
+        /// </remarks>
+        /// <param name="dto">Validated assignment DTO.</param>
+        /// <returns>New BatchModule POCO.</returns>
         public BatchModule Presave(dtoAssignBatchModule dto)
         {
             return new BatchModule
@@ -152,6 +259,14 @@ namespace TrainingTrackerApiCore.BL
             };
         }
 
+        /// <summary>
+        /// Stage 3 (Batch): Ensures BatchName uniqueness across batches.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLBatch.SaveBatch()
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="batch">Prepared Batch POCO.</param>
         public void ValidateBeforeSave(IDbConnection db, Batch batch)
         {
             if (db.Exists<Batch>(b => b.BatchName == batch.BatchName && b.BatchId != batch.BatchId))
@@ -160,6 +275,14 @@ namespace TrainingTrackerApiCore.BL
             }
         }
 
+        /// <summary>
+        /// Stage 3 (Assign Module): Ensures batch/module exist and mapping is not duplicated.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLBatch.AssignModule()
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="mapping">Prepared BatchModule POCO.</param>
         public void ValidateBeforeSave(IDbConnection db, BatchModule mapping)
         {
             if (!db.Exists<Batch>(b => b.BatchId == mapping.BatchId && b.IsActive))
@@ -172,6 +295,14 @@ namespace TrainingTrackerApiCore.BL
                 throw new InvalidOperationException("This module is already assigned to the specified batch.");
         }
 
+        /// <summary>
+        /// Stage 4 (Batch): Inserts a new Batch or updates an existing Batch record.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLBatch.SaveBatch()
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="batch">Batch entity to persist.</param>
         public void Save(IDbConnection db, Batch batch)
         {
             if (batch.BatchId == 0)
@@ -180,13 +311,40 @@ namespace TrainingTrackerApiCore.BL
                 db.Update(batch);
         }
 
+        /// <summary>
+        /// Stage 4 (Assign Module): Inserts a BatchModule mapping and captures its ID.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLBatch.AssignModule()
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="mapping">BatchModule entity to insert.</param>
         public void Save(IDbConnection db, BatchModule mapping)
         {
             mapping.BatchModuleId = (int)db.Insert(mapping, selectIdentity: true);
         }
 
+        /// <summary>
+        /// Stage 5 (Batch): Evicts the cached active batch list so subsequent reads stay fresh.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLBatch.SaveBatch()
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="batch">Saved Batch entity.</param>
         public void AfterSave(IDbConnection db, Batch batch) => _cache.Remove(AllBatchesCacheKey);
 
+        /// <summary>
+        /// Stage 5 (Assign Module): Seeds missing Progress rows for every active trainee in the batch.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLBatch.AssignModule()
+        /// Process Logic:
+        /// 1. Loads active trainees in the target batch and active topics in the assigned module.
+        /// 2. Inserts a 'Not Started' Progress row for each missing (member, topic) pair.
+        /// </remarks>
+        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="mapping">Saved BatchModule mapping.</param>
         public void AfterSave(IDbConnection db, BatchModule mapping)
         {
             var trainees = db.Select<Member>(m => m.IsActive && m.RoleId == 3 && m.BatchId == mapping.BatchId);
@@ -212,6 +370,13 @@ namespace TrainingTrackerApiCore.BL
             }
         }
 
+        /// <summary>
+        /// Stage 6 (Soft Delete): Deactivates an active batch and invalidates the batch cache.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLBatchController.DeleteBatch()
+        /// </remarks>
+        /// <param name="batchId">Target batch ID.</param>
         public void Delete(int batchId)
         {
             using var db = _connHelper.OpenOrmLiteConnection();

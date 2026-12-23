@@ -15,6 +15,10 @@ namespace TrainingTrackerApiCore.DB
     {
         private readonly DbConnectionHelper _connHelper;
 
+        /// <summary>
+        /// Initializes DbDiscussion with DI-injected connection factory.
+        /// </summary>
+        /// <param name="connHelper">MySQL connection factory.</param>
         public DbDiscussion(DbConnectionHelper connHelper)
         {
             _connHelper = connHelper;
@@ -23,6 +27,14 @@ namespace TrainingTrackerApiCore.DB
         /// <summary>
         /// Retrieves active discussions optionally filtered by batch ID.
         /// </summary>
+        /// <remarks>
+        /// Called from: BLDiscussion.GetThreadsAsync()
+        /// Process Logic:
+        /// 1. Joins discussions with batches, topics (LEFT JOIN), members, and roles.
+        /// 2. Orders parent threads and replies together using COALESCE(parent_id, discussion_id).
+        /// </remarks>
+        /// <param name="batchId">Optional batch ID filter.</param>
+        /// <returns>List of ordered dtoDiscussionView entries.</returns>
         public async Task<List<dtoDiscussionView>> GetDiscussionThreadsAsync(int? batchId = null)
         {
             var list = new List<dtoDiscussionView>();

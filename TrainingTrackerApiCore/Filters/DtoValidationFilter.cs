@@ -17,6 +17,10 @@ namespace TrainingTrackerApiCore.Filters
     {
         private readonly ValidationHelper _validator;
 
+        /// <summary>
+        /// Initializes the filter with a DI-injected ValidationHelper.
+        /// </summary>
+        /// <param name="validator">DataAnnotations DTO validator.</param>
         public DtoValidationFilter(ValidationHelper validator)
         {
             _validator = validator;
@@ -25,6 +29,16 @@ namespace TrainingTrackerApiCore.Filters
         /// <summary>
         /// Inspects incoming DTO argument and short-circuits with HTTP 400 if validation fails.
         /// </summary>
+        /// <remarks>
+        /// Called from: ASP.NET Core Minimal API endpoint filter pipeline
+        /// Process Logic:
+        /// 1. Extracts first argument matching type T.
+        /// 2. Validates via ValidationHelper.GetErrors().
+        /// 3. Returns 400 BadRequest Response.Error when invalid; otherwise invokes next delegate.
+        /// </remarks>
+        /// <param name="context">Current endpoint invocation context.</param>
+        /// <param name="next">Next filter or route handler delegate.</param>
+        /// <returns>Validation error result or downstream handler result.</returns>
         public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
         {
             var dto = context.Arguments.OfType<T>().FirstOrDefault();

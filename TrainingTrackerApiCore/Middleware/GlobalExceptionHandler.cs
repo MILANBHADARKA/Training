@@ -17,6 +17,10 @@ namespace TrainingTrackerApiCore.Middleware
     {
         private readonly ILogger<GlobalExceptionHandler> _logger;
 
+        /// <summary>
+        /// Initializes GlobalExceptionHandler with structured logger.
+        /// </summary>
+        /// <param name="logger">Logger used to capture unhandled exceptions with CorrelationId scope.</param>
         public GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logger)
         {
             _logger = logger;
@@ -25,6 +29,17 @@ namespace TrainingTrackerApiCore.Middleware
         /// <summary>
         /// Attempts to convert any unhandled pipeline or action exception into Response JSON.
         /// </summary>
+        /// <remarks>
+        /// Called from: ASP.NET Core UseExceptionHandler() middleware
+        /// Process Logic:
+        /// 1. Maps domain/binding exceptions to 400, 401, 403, 404, 409, or 500 status codes.
+        /// 2. Logs structured error entry (including CorrelationId scope from middleware).
+        /// 3. Writes standardized Response.Error JSON payload to HttpResponse.
+        /// </remarks>
+        /// <param name="httpContext">Current HTTP context.</param>
+        /// <param name="exception">Unhandled exception instance.</param>
+        /// <param name="cancellationToken">Request abort cancellation token.</param>
+        /// <returns>True indicating the exception was handled.</returns>
         public async ValueTask<bool> TryHandleAsync(
             HttpContext httpContext,
             Exception exception,

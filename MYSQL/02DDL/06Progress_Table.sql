@@ -77,4 +77,10 @@ ADD CONSTRAINT check_trainee_completion CHECK (
 ALTER TABLE progress
 MODIFY COLUMN hours_spent DECIMAL(5, 2) DEFAULT 0.00;
 
+-- Add remarks columns for junior and senior reconciler, and an is_active column
+ALTER TABLE progress
+ADD COLUMN jr_remarks VARCHAR(500) DEFAULT NULL AFTER jr_approved_on,
+ADD COLUMN sr_remarks VARCHAR(500) DEFAULT NULL AFTER sr_approved_on,
+ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1 AFTER sr_remarks;
+
 DESCRIBE progress;
