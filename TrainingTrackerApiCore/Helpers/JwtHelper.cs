@@ -6,6 +6,7 @@
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -31,23 +32,23 @@ namespace TrainingTrackerApiCore.Helpers
         }
 
         /// <summary>
-        /// Generates a compact signed JWT Bearer token and UTC expiry timestamp.
+        /// Generates a compact short-lived signed JWT access token and UTC expiry timestamp.
         /// </summary>
         /// <remarks>
-        /// Called from: BLAuth.Authenticate()
+        /// Called from: BLAuth.Authenticate(), BLAuth.RefreshAccessToken()
         /// Process Logic:
         /// 1. Builds ClaimsIdentity with NameIdentifier, Name, Email, Role, and batchId claims.
         /// 2. Signs token using SymmetricSecurityKey (HMAC-SHA256) from IOptions&lt;JwtOptions&gt;.
-        /// 3. Serializes token to compact string.
+        /// 3. Uses AccessTokenExpiryMinutes (default 15 minutes).
         /// </remarks>
         /// <param name="member">Authenticated Member POCO.</param>
         /// <param name="roleName">Resolved role name.</param>
-        /// <returns>Tuple of token string and expiration DateTime.</returns>
+        /// <returns>Tuple of token string and expiration DateTime (UTC).</returns>
         public (string Token, DateTime ExpiresAt) GenerateToken(Member member, string roleName)
         {
             var tokenHandler = new JwtSecurityTokenHandler();
             byte[] keyBytes = Encoding.UTF8.GetBytes(_options.SecretKey);
-            DateTime expiresAt = DateTime.UtcNow.AddHours(_options.ExpiryHours);
+            DateTime expiresAt = DateTime.UtcNow.AddMinutes(_options.AccessTokenExpiryMinutes);
 
             var tokenDescriptor = new SecurityTokenDescriptor
             {
@@ -69,6 +70,39 @@ namespace TrainingTrackerApiCore.Helpers
 
             var token = tokenHandler.CreateToken(tokenDescriptor);
             return (tokenHandler.WriteToken(token), expiresAt);
+        }
+
+        /// <summary>
+        /// Generates a cryptographically secure 64-byte opaque refresh token and UTC expiry.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLAuth.Authenticate(), BLAuth.RefreshAccessToken()
+        /// Process Logic:
+        /// 1. Generates 64 random bytes using RandomNumberGenerator.
+        /// 2. Base64-encodes raw token to return to client (only SHA-256 hash is stored in DB).
+        /// 3. Sets expiration using RefreshTokenExpiryDays from IOptions&lt;JwtOptions&gt;.
+        /// </remarks>
+        /// <returns>Tuple of raw opaque token string and UTC expiry DateTime.</returns>
+        public (string RefreshToken, DateTime ExpiresAt) GenerateRefreshToken()
+        {
+            byte[] randomBytes = RandomNumberGenerator.GetBytes(64);
+            string token = Convert.ToBase64String(randomBytes);
+            DateTime expiresAt = DateTime.UtcNow.AddDays(_options.RefreshTokenExpiryDays);
+            return (token, expiresAt);
+        }
+
+        /// <summary>
+        /// Computes the lowercase hex SHA-256 hash of a raw refresh token for safe DB storage.
+        /// </summary>
+        /// <remarks>
+        /// Called from: BLAuth.IssueTokenPair(), BLAuth.RefreshAccessToken(), BLAuth.Logout()
+        /// </remarks>
+        /// <param name="rawRefreshToken">Raw opaque refresh token string.</param>
+        /// <returns>64-character hex SHA-256 hash string.</returns>
+        public string HashRefreshToken(string rawRefreshToken)
+        {
+            byte[] hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(rawRefreshToken));
+            return Convert.ToHexString(hashBytes).ToLowerInvariant();
         }
     }
 }

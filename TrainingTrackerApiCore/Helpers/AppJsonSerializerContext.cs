@@ -18,6 +18,7 @@ namespace TrainingTrackerApiCore.Helpers
     [JsonSerializable(typeof(Response))]
     [JsonSerializable(typeof(dtoLogin))]
     [JsonSerializable(typeof(dtoLoginResponse))]
+    [JsonSerializable(typeof(dtoRefreshTokenRequest))]
     [JsonSerializable(typeof(dtoModule))]
     [JsonSerializable(typeof(Module))]
     [JsonSerializable(typeof(List<Module>))]

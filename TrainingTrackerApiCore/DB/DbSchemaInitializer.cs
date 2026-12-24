@@ -186,6 +186,19 @@ CREATE TABLE IF NOT EXISTS discussions (
     CONSTRAINT fk_discussion_parent FOREIGN KEY (parent_id) REFERENCES discussions(discussion_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
 
+                await ExecuteDdlAsync(conn, @"
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+    refresh_token_id INT AUTO_INCREMENT PRIMARY KEY,
+    member_id INT NOT NULL,
+    token_hash VARCHAR(128) NOT NULL UNIQUE,
+    expires_at DATETIME NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_at DATETIME DEFAULT NULL,
+    replaced_by_token_hash VARCHAR(128) DEFAULT NULL,
+    KEY idx_rt_member (member_id),
+    CONSTRAINT fk_rt_member FOREIGN KEY (member_id) REFERENCES members(member_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
+
                 // Idempotent column migrations for existing training_tracker_core_demo databases
                 await EnsureColumnAsync(conn, dbName, "roles", "is_active", "TINYINT(1) NOT NULL DEFAULT 1");
                 await EnsureColumnAsync(conn, dbName, "progress", "jr_remarks", "VARCHAR(500) DEFAULT NULL AFTER jr_approved_on");

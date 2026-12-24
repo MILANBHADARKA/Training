@@ -284,4 +284,37 @@ namespace TrainingTrackerApiCore.Models.POCO
         [Alias("updated_at")]
         public DateTime? UpdatedAt { get; set; } = DateTime.UtcNow;
     }
+
+    /// <summary>
+    /// POCO mapped to the 'refresh_tokens' table (stores SHA-256 hash only, never raw token).
+    /// </summary>
+    [Alias("refresh_tokens")]
+    public class RefreshToken
+    {
+        [AutoIncrement]
+        [PrimaryKey]
+        [Alias("refresh_token_id")]
+        public int RefreshTokenId { get; set; }
+
+        [Required]
+        [Alias("member_id")]
+        public int MemberId { get; set; }
+
+        [Required]
+        [Alias("token_hash")]
+        public string TokenHash { get; set; } = string.Empty;
+
+        [Required]
+        [Alias("expires_at")]
+        public DateTime ExpiresAt { get; set; }
+
+        [Alias("created_at")]
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+        [Alias("revoked_at")]
+        public DateTime? RevokedAt { get; set; }
+
+        [Alias("replaced_by_token_hash")]
+        public string? ReplacedByTokenHash { get; set; }
+    }
 }

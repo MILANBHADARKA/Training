@@ -29,9 +29,14 @@ namespace TrainingTrackerApiCore.Models.Options
         public string Audience { get; set; } = string.Empty;
 
         /// <summary>
-        /// Gets or sets token lifetime in hours.
+        /// Gets or sets short-lived JWT access token lifetime in minutes.
         /// </summary>
-        public int ExpiryHours { get; set; } = 8;
+        public int AccessTokenExpiryMinutes { get; set; } = 15;
+
+        /// <summary>
+        /// Gets or sets long-lived opaque refresh token lifetime in days.
+        /// </summary>
+        public int RefreshTokenExpiryDays { get; set; } = 7;
     }
 
     /// <summary>

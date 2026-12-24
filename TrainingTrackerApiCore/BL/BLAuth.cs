@@ -53,17 +53,17 @@ namespace TrainingTrackerApiCore.BL
         }
 
         /// <summary>
-        /// Authenticates login credentials and returns a signed JWT Bearer token.
+        /// Authenticates login credentials and returns a short-lived JWT + rotating refresh token pair.
         /// </summary>
         /// <remarks>
         /// Called from: CLAuthController.Login()
         /// Process Logic:
         /// 1. Validates dtoLogin via ValidateBeforePresave().
         /// 2. Looks up active member by normalized email and verifies PBKDF2 hash.
-        /// 3. Resolves active role name, generates signed JWT, records login metric, and logs event.
+        /// 3. Resolves active role name, issues JWT + persisted hashed refresh token, records metric.
         /// </remarks>
         /// <param name="dto">User email and password login payload.</param>
-        /// <returns>dtoLoginResponse containing JWT token, expiry, and member metadata.</returns>
+        /// <returns>dtoLoginResponse containing access token, refresh token, and member metadata.</returns>
         public dtoLoginResponse Authenticate(dtoLogin dto)
         {
             ValidateBeforePresave(dto);
@@ -80,21 +80,142 @@ namespace TrainingTrackerApiCore.BL
 
             var role = db.SingleById<Role>(member.RoleId);
             string roleName = role?.RoleName ?? "Trainee";
-            var (token, expiresAt) = _jwtHelper.GenerateToken(member, roleName);
+            dtoLoginResponse response = IssueTokenPair(db, member, roleName);
 
             _metrics.RecordLoginSuccess(roleName);
             _logger.LogInformation("Member {MemberId} logged in with role {RoleName}", member.MemberId, roleName);
+            return response;
+        }
+
+        /// <summary>
+        /// Rotates an active refresh token into a new JWT access token and new refresh token.
+        /// Detects reuse of revoked tokens and invalidates all sessions for that member.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLAuthController.Refresh()
+        /// Process Logic:
+        /// 1. Hashes incoming refresh token with SHA-256 and looks it up inside a DB transaction.
+        /// 2. Rejects unknown tokens with 401 AuthenticationException.
+        /// 3. If token was already revoked (possible token theft/replay), revokes ALL active tokens
+        ///    for that member, commits revocation, then throws 401 AuthenticationException.
+        /// 4. Rejects expired tokens or inactive member accounts with 401.
+        /// 5. Generates a new access + refresh token pair, marks old token revoked with
+        ///    ReplacedByTokenHash, inserts new hashed token, and commits atomically.
+        /// </remarks>
+        /// <param name="dto">Payload carrying the raw refresh token.</param>
+        /// <returns>New dtoLoginResponse containing rotated access and refresh tokens.</returns>
+        public dtoLoginResponse RefreshAccessToken(dtoRefreshTokenRequest dto)
+        {
+            _validator.ValidateOrThrow(dto);
+            string incomingHash = _jwtHelper.HashRefreshToken(dto.RefreshToken.Trim());
+
+            using var db = _connHelper.OpenOrmLiteConnection();
+            using var trans = db.OpenTransaction();
+
+            var stored = db.Single<RefreshToken>(rt => rt.TokenHash == incomingHash);
+            if (stored == null)
+            {
+                throw new AuthenticationException("Invalid refresh token.");
+            }
+
+            if (stored.RevokedAt.HasValue)
+            {
+                // Reuse detected! Commit full session revocation BEFORE throwing 401.
+                RevokeAllActiveTokens(db, stored.MemberId);
+                trans.Commit();
+                _logger.LogWarning("Refresh token reuse detected for Member {MemberId}. All sessions revoked.", stored.MemberId);
+                throw new AuthenticationException("Refresh token has already been revoked. All sessions have been signed out for security.");
+            }
+
+            if (stored.ExpiresAt <= DateTime.UtcNow)
+            {
+                stored.RevokedAt = DateTime.UtcNow;
+                db.Update(stored);
+                trans.Commit();
+                throw new AuthenticationException("Refresh token has expired. Please log in again.");
+            }
+
+            var member = db.Single<Member>(m => m.MemberId == stored.MemberId && m.IsActive);
+            if (member == null)
+            {
+                stored.RevokedAt = DateTime.UtcNow;
+                db.Update(stored);
+                trans.Commit();
+                throw new AuthenticationException("Member account is inactive or no longer exists.");
+            }
+
+            var role = db.SingleById<Role>(member.RoleId);
+            string roleName = role?.RoleName ?? "Trainee";
+
+            var (newAccessToken, newAccessExpiry) = _jwtHelper.GenerateToken(member, roleName);
+            var (newRawRefresh, newRefreshExpiry) = _jwtHelper.GenerateRefreshToken();
+            string newHash = _jwtHelper.HashRefreshToken(newRawRefresh);
+
+            stored.RevokedAt = DateTime.UtcNow;
+            stored.ReplacedByTokenHash = newHash;
+            db.Update(stored);
+
+            db.Insert(new RefreshToken
+            {
+                MemberId = member.MemberId,
+                TokenHash = newHash,
+                ExpiresAt = newRefreshExpiry,
+                CreatedAt = DateTime.UtcNow
+            });
+
+            trans.Commit();
+            _logger.LogInformation("Rotated refresh token for Member {MemberId}", member.MemberId);
 
             return new dtoLoginResponse
             {
-                Token = token,
-                ExpiresAt = expiresAt,
+                Token = newAccessToken,
+                ExpiresAt = newAccessExpiry,
+                RefreshToken = newRawRefresh,
+                RefreshTokenExpiresAt = newRefreshExpiry,
                 MemberId = member.MemberId,
                 MemberName = member.MemberName,
                 Email = member.Email,
                 RoleName = roleName,
                 BatchId = member.BatchId
             };
+        }
+
+        /// <summary>
+        /// Revokes a single refresh token during logout (safe even if already expired or revoked).
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLAuthController.Logout()
+        /// </remarks>
+        /// <param name="dto">Payload carrying raw refresh token to revoke.</param>
+        public void Logout(dtoRefreshTokenRequest dto)
+        {
+            _validator.ValidateOrThrow(dto);
+            string tokenHash = _jwtHelper.HashRefreshToken(dto.RefreshToken.Trim());
+
+            using var db = _connHelper.OpenOrmLiteConnection();
+            var stored = db.Single<RefreshToken>(rt => rt.TokenHash == tokenHash);
+            if (stored != null && !stored.RevokedAt.HasValue)
+            {
+                stored.RevokedAt = DateTime.UtcNow;
+                db.Update(stored);
+                _logger.LogInformation("Member {MemberId} logged out (refresh token revoked).", stored.MemberId);
+            }
+        }
+
+        /// <summary>
+        /// Revokes all active refresh tokens for a member (sign out from all devices).
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLAuthController.LogoutAll()
+        /// </remarks>
+        /// <param name="memberId">Authenticated member ID.</param>
+        /// <returns>Number of active sessions revoked.</returns>
+        public int LogoutAll(int memberId)
+        {
+            using var db = _connHelper.OpenOrmLiteConnection();
+            int count = RevokeAllActiveTokens(db, memberId);
+            _logger.LogInformation("Revoked {Count} active refresh token(s) for Member {MemberId}.", count, memberId);
+            return count;
         }
 
         /// <summary>
@@ -173,7 +294,8 @@ namespace TrainingTrackerApiCore.BL
             member.Password = _passwordHelper.HashPassword(dto.NewPassword);
             member.UpdatedAt = DateTime.UtcNow;
             db.Update(member);
-            _logger.LogInformation("Member {MemberId} changed their password.", memberId);
+            RevokeAllActiveTokens(db, memberId);
+            _logger.LogInformation("Member {MemberId} changed their password and revoked active sessions.", memberId);
         }
 
         /// <summary>
@@ -270,6 +392,10 @@ namespace TrainingTrackerApiCore.BL
 
                 ValidateBeforeSave(db, existing);
                 db.Update(existing);
+                if (!existing.IsActive)
+                {
+                    RevokeAllActiveTokens(db, existing.MemberId);
+                }
                 AfterSave(db, existing);
                 trans.Commit();
             }
@@ -411,6 +537,60 @@ namespace TrainingTrackerApiCore.BL
             member.IsActive = false;
             member.UpdatedAt = DateTime.UtcNow;
             db.Update(member);
+            RevokeAllActiveTokens(db, memberId);
+        }
+
+        /// <summary>
+        /// Issues a new JWT access token and opaque refresh token, persisting only its SHA-256 hash.
+        /// </summary>
+        /// <param name="db">Open OrmLite connection.</param>
+        /// <param name="member">Authenticated Member POCO.</param>
+        /// <param name="roleName">Resolved role name.</param>
+        /// <returns>dtoLoginResponse carrying both tokens and expiry timestamps.</returns>
+        private dtoLoginResponse IssueTokenPair(IDbConnection db, Member member, string roleName)
+        {
+            var (accessToken, accessExpiry) = _jwtHelper.GenerateToken(member, roleName);
+            var (rawRefresh, refreshExpiry) = _jwtHelper.GenerateRefreshToken();
+            string tokenHash = _jwtHelper.HashRefreshToken(rawRefresh);
+
+            db.Insert(new RefreshToken
+            {
+                MemberId = member.MemberId,
+                TokenHash = tokenHash,
+                ExpiresAt = refreshExpiry,
+                CreatedAt = DateTime.UtcNow
+            });
+
+            return new dtoLoginResponse
+            {
+                Token = accessToken,
+                ExpiresAt = accessExpiry,
+                RefreshToken = rawRefresh,
+                RefreshTokenExpiresAt = refreshExpiry,
+                MemberId = member.MemberId,
+                MemberName = member.MemberName,
+                Email = member.Email,
+                RoleName = roleName,
+                BatchId = member.BatchId
+            };
+        }
+
+        /// <summary>
+        /// Marks all active (unrevoked) refresh tokens for a member as revoked.
+        /// </summary>
+        /// <param name="db">Open OrmLite connection.</param>
+        /// <param name="memberId">Target member ID.</param>
+        /// <returns>Count of revoked token records.</returns>
+        private static int RevokeAllActiveTokens(IDbConnection db, int memberId)
+        {
+            var activeTokens = db.Select<RefreshToken>(rt => rt.MemberId == memberId && rt.RevokedAt == null);
+            DateTime now = DateTime.UtcNow;
+            foreach (var rt in activeTokens)
+            {
+                rt.RevokedAt = now;
+                db.Update(rt);
+            }
+            return activeTokens.Count;
         }
 
         /// <summary>

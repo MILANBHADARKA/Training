@@ -33,7 +33,7 @@ namespace TrainingTrackerApiCore.Controllers
         }
 
         /// <summary>
-        /// Authenticates user credentials (protected by Sliding Window rate limiter) and returns JWT.
+        /// Authenticates user credentials (Sliding Window rate limited) and returns JWT + refresh token.
         /// </summary>
         /// <remarks>
         /// Called from: Client HTTP POST /api/auth/login
@@ -47,6 +47,59 @@ namespace TrainingTrackerApiCore.Controllers
         {
             dtoLoginResponse result = _blAuth.Authenticate(dto);
             return Ok(Models.Response.Success(result, $"Welcome back, {result.MemberName}!"));
+        }
+
+        /// <summary>
+        /// Rotates an active refresh token into a new JWT access token and new refresh token.
+        /// </summary>
+        /// <remarks>
+        /// Called from: Client HTTP POST /api/auth/refresh
+        /// Process Logic:
+        /// 1. Accepts raw refreshToken even after access token has expired.
+        /// 2. Delegates SHA-256 lookup, reuse detection, and atomic rotation to BLAuth.
+        /// </remarks>
+        /// <param name="dto">Refresh token request payload.</param>
+        /// <returns>HTTP 200 OK with rotated access and refresh tokens.</returns>
+        [HttpPost("refresh")]
+        [AllowAnonymous]
+        [EnableRateLimiting("GeneralApiLimiter")]
+        public IActionResult Refresh([FromBody] dtoRefreshTokenRequest dto)
+        {
+            dtoLoginResponse result = _blAuth.RefreshAccessToken(dto);
+            return Ok(Models.Response.Success(result, "Access token refreshed successfully."));
+        }
+
+        /// <summary>
+        /// Logs out the current session by revoking the supplied refresh token.
+        /// </summary>
+        /// <remarks>
+        /// Called from: Client HTTP POST /api/auth/logout
+        /// </remarks>
+        /// <param name="dto">Refresh token to revoke.</param>
+        /// <returns>HTTP 200 OK confirming logout.</returns>
+        [HttpPost("logout")]
+        [AllowAnonymous]
+        public IActionResult Logout([FromBody] dtoRefreshTokenRequest dto)
+        {
+            _blAuth.Logout(dto);
+            return Ok(Models.Response.Success(new { LoggedOut = true }, "Session logged out successfully."));
+        }
+
+        /// <summary>
+        /// Revokes all active refresh tokens for the authenticated member (sign out all devices).
+        /// </summary>
+        /// <remarks>
+        /// Called from: Client HTTP POST /api/auth/logout-all
+        /// </remarks>
+        /// <returns>HTTP 200 OK with count of revoked sessions.</returns>
+        [HttpPost("logout-all")]
+        [Authorize]
+        public IActionResult LogoutAll()
+        {
+            int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out int memberId);
+            int revokedCount = _blAuth.LogoutAll(memberId);
+            return Ok(Models.Response.Success(new { RevokedSessions = revokedCount },
+                $"Signed out from {revokedCount} active session(s)."));
         }
 
         /// <summary>

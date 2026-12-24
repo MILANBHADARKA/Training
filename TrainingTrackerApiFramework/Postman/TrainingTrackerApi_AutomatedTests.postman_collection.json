@@ -1,0 +1,803 @@
+{
+  "info": {
+    "name": "TrainingTrackerApiFramework - Automated E2E & RBAC Tests",
+    "description": "Self-cleaning automated test suite verifying Auth (4 roles), Profile, Roles/Members/Batches/Modules/Topics/Progress/Discussions CRUD, Dual-Tier Jr->Sr Reconciliation, RBAC (401/403), Validation (400), Business Rules (409), Versioning (v1/v2), and Removed Routes (404). Click 'Run collection' in Postman Runner.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5050" },
+    { "key": "runTag", "value": "" },
+    { "key": "adminToken", "value": "" },
+    { "key": "jrToken", "value": "" },
+    { "key": "srToken", "value": "" },
+    { "key": "traineeToken", "value": "" },
+    { "key": "adminId", "value": "" },
+    { "key": "traineeId", "value": "" },
+    { "key": "traineeRoleId", "value": "" },
+    { "key": "adminRoleId", "value": "" },
+    { "key": "tempRoleId", "value": "" },
+    { "key": "tempMemberId", "value": "" },
+    { "key": "tempBatchId", "value": "" },
+    { "key": "tempModuleId", "value": "" },
+    { "key": "tempTopicId", "value": "" },
+    { "key": "tempProgressId", "value": "" },
+    { "key": "tempDiscussionId", "value": "" }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!pm.collectionVariables.get('runTag')) {",
+          "  pm.collectionVariables.set('runTag', String(Date.now()).slice(-6));",
+          "}"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('Response time < 3000ms', function () {",
+          "  pm.expect(pm.response.responseTime).to.be.below(3000);",
+          "});",
+          "if (pm.response.code !== 404 && pm.response.code !== 405) {",
+          "  pm.test('Includes X-Correlation-Id header', function () {",
+          "    pm.response.to.have.header('X-Correlation-Id');",
+          "  });",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Auth & 4-Role Logins",
+      "item": [
+        {
+          "name": "Login - Admin (200)",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+              "pm.collectionVariables.set('runTag', String(Date.now()).slice(-6) + String(Math.floor(Math.random() * 90 + 10)));",
+              "['tempRoleId', 'tempMemberId', 'tempBatchId', 'tempModuleId', 'tempTopicId', 'tempProgressId', 'tempDiscussionId'].forEach(k => pm.collectionVariables.unset(k));"
+            ] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const r = pm.response.json();",
+              "pm.test('Envelope isError=false & Admin role', () => {",
+              "  pm.expect(r.isError).to.eql(false);",
+              "  pm.expect(r.data.roleName).to.eql('Admin');",
+              "  pm.expect(r.data.token).to.be.a('string').and.not.empty;",
+              "});",
+              "pm.collectionVariables.set('adminToken', r.data.token);",
+              "pm.collectionVariables.set('adminId', r.data.memberId);"
+            ] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"milan@example.com\",\n  \"password\": \"admin123\"\n}" },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Login - JrReconciler (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));",
+            "const r = pm.response.json();",
+            "pm.test('Role is JrReconciler', () => pm.expect(r.data.roleName).to.eql('JrReconciler'));",
+            "pm.collectionVariables.set('jrToken', r.data.token);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"reconciler@example.com\",\n  \"password\": \"pass123\"\n}" },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Login - SrReconciler (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));",
+            "const r = pm.response.json();",
+            "pm.test('Role is SrReconciler', () => pm.expect(r.data.roleName).to.eql('SrReconciler'));",
+            "pm.collectionVariables.set('srToken', r.data.token);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"srreconciler@example.com\",\n  \"password\": \"pass123\"\n}" },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Login - Trainee (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));",
+            "const r = pm.response.json();",
+            "pm.test('Role is Trainee', () => pm.expect(r.data.roleName).to.eql('Trainee'));",
+            "pm.collectionVariables.set('traineeToken', r.data.token);",
+            "pm.collectionVariables.set('traineeId', r.data.memberId);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"trainee@example.com\",\n  \"password\": \"pass123\"\n}" },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Login - Wrong Password (401)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 401', () => pm.response.to.have.status(401));",
+            "pm.test('isError=true', () => pm.expect(pm.response.json().isError).to.eql(true));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"milan@example.com\",\n  \"password\": \"WrongPass!\"\n}" },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Login - Invalid Email Format (400)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 400', () => pm.response.to.have.status(400));",
+            "pm.test('isError=true', () => pm.expect(pm.response.json().isError).to.eql(true));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"not-an-email\",\n  \"password\": \"pass123\"\n}" },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Protected Route - Missing Token (401)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 401', () => pm.response.to.have.status(401));",
+            "pm.test('isError=true', () => pm.expect(pm.response.json().isError).to.eql(true));"
+          ] } }],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/auth/me" }
+        }
+      ]
+    },
+    {
+      "name": "2. Owner Profile Self-Service",
+      "item": [
+        {
+          "name": "Trainee GET /auth/me (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));",
+            "const d = pm.response.json().data;",
+            "pm.test('Password not exposed & role present', () => {",
+            "  pm.expect(d).to.not.have.property('password');",
+            "  pm.expect(d.roleName).to.eql('Trainee');",
+            "});"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{traineeToken}}" }],
+            "url": "{{baseUrl}}/api/auth/me"
+          }
+        },
+        {
+          "name": "Trainee PUT /auth/me Basic Fields (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));",
+            "pm.test('Role remains Trainee (no escalation)', () => pm.expect(pm.response.json().data.roleName).to.eql('Trainee'));"
+          ] } }],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{traineeToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"memberName\": \"Aarav Trainee\",\n  \"phoneNo\": \"+91-7777777777\"\n}" },
+            "url": "{{baseUrl}}/api/auth/me"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Roles CRUD (AdminOnly)",
+      "item": [
+        {
+          "name": "Trainee GET /roles Forbidden (403)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 403', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{traineeToken}}" }],
+            "url": "{{baseUrl}}/api/v1/roles"
+          }
+        },
+        {
+          "name": "Admin GET /roles (200 - 4 System Roles)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));",
+            "const roles = pm.response.json().data;",
+            "pm.test('Contains all 4 core roles', () => {",
+            "  const names = roles.map(x => x.roleName);",
+            "  ['Admin', 'JrReconciler', 'SrReconciler', 'Trainee'].forEach(n => pm.expect(names).to.include(n));",
+            "});",
+            "pm.collectionVariables.set('adminRoleId', roles.find(x => x.roleName === 'Admin').roleId);",
+            "pm.collectionVariables.set('traineeRoleId', roles.find(x => x.roleName === 'Trainee').roleId);"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/roles"
+          }
+        },
+        {
+          "name": "Admin Delete System Role Blocked (409)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 409', () => pm.response.to.have.status(409));"
+          ] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/roles/{{adminRoleId}}"
+          }
+        },
+        {
+          "name": "Admin Create Custom Role (201)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 201', () => pm.response.to.have.status(201));",
+            "pm.collectionVariables.set('tempRoleId', pm.response.json().data.roleId);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"roleName\": \"PmRole_{{runTag}}\"\n}" },
+            "url": "{{baseUrl}}/api/v1/roles"
+          }
+        },
+        {
+          "name": "Admin Update Custom Role (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));",
+            "pm.test('Updated name matches', () => pm.expect(pm.response.json().data.roleName).to.include('Upd'));"
+          ] } }],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"roleName\": \"PmRoleUpd_{{runTag}}\"\n}" },
+            "url": "{{baseUrl}}/api/v1/roles/{{tempRoleId}}"
+          }
+        },
+        {
+          "name": "Admin Delete Custom Role (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/roles/{{tempRoleId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Members CRUD (AdminOnly)",
+      "item": [
+        {
+          "name": "JrReconciler GET /members Forbidden (403)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 403', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jrToken}}" }],
+            "url": "{{baseUrl}}/api/v1/members"
+          }
+        },
+        {
+          "name": "Admin Self-Delete Blocked (409)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 409', () => pm.response.to.have.status(409));"
+          ] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/members/{{adminId}}"
+          }
+        },
+        {
+          "name": "Admin Create Trainee Member (201)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 201', () => pm.response.to.have.status(201));",
+            "pm.collectionVariables.set('tempMemberId', pm.response.json().data.memberId);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"memberName\": \"PM Trainee {{runTag}}\",\n  \"email\": \"pm.trainee.{{runTag}}@example.com\",\n  \"password\": \"pass123\",\n  \"roleId\": {{traineeRoleId}},\n  \"batchId\": 1,\n  \"phoneNo\": \"+91-9000000001\"\n}" },
+            "url": "{{baseUrl}}/api/v1/members"
+          }
+        },
+        {
+          "name": "Admin Update Member (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));",
+            "pm.test('Updated phone saved', () => pm.expect(pm.response.json().data.phoneNo).to.eql('+91-9000000002'));"
+          ] } }],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"memberName\": \"PM Trainee Updated {{runTag}}\",\n  \"email\": \"pm.trainee.{{runTag}}@example.com\",\n  \"roleId\": {{traineeRoleId}},\n  \"batchId\": 1,\n  \"phoneNo\": \"+91-9000000002\",\n  \"isActive\": true\n}" },
+            "url": "{{baseUrl}}/api/v1/members/{{tempMemberId}}"
+          }
+        },
+        {
+          "name": "Admin Soft-Delete Member (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/members/{{tempMemberId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Batches, V2 & Modules/Topics CRUD",
+      "item": [
+        {
+          "name": "Trainee GET /batches Forbidden (403)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 403', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{traineeToken}}" }],
+            "url": "{{baseUrl}}/api/v1/batches"
+          }
+        },
+        {
+          "name": "Trainee GET /batches/my-batch (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{traineeToken}}" }],
+            "url": "{{baseUrl}}/api/v1/batches/my-batch"
+          }
+        },
+        {
+          "name": "GET /api/v2/batches Contract (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));",
+            "pm.test('apiVersion is v2.0', () => pm.expect(pm.response.json().data[0].apiVersion).to.eql('v2.0'));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v2/batches"
+          }
+        },
+        {
+          "name": "JrReconciler POST /batches Forbidden (403)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 403', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jrToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"batchName\": \"BlockedBatch_{{runTag}}\",\n  \"startDate\": \"2027-01-01\"\n}" },
+            "url": "{{baseUrl}}/api/v1/batches"
+          }
+        },
+        {
+          "name": "Admin Create Temp Batch (201)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 201', () => pm.response.to.have.status(201));",
+            "pm.collectionVariables.set('tempBatchId', pm.response.json().data.batchId);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"batchName\": \"PM Batch {{runTag}}\",\n  \"startDate\": \"2027-01-01\",\n  \"endDate\": \"2027-03-31\"\n}" },
+            "url": "{{baseUrl}}/api/v1/batches"
+          }
+        },
+        {
+          "name": "JrReconciler Create Temp Module (201)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 201', () => pm.response.to.have.status(201));",
+            "pm.collectionVariables.set('tempModuleId', pm.response.json().data.moduleId);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jrToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"moduleName\": \"PM Module {{runTag}}\",\n  \"description\": \"Temp automated test module\"\n}" },
+            "url": "{{baseUrl}}/api/v1/modules"
+          }
+        },
+        {
+          "name": "SrReconciler Update Temp Module (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{srToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"moduleName\": \"PM Module Upd {{runTag}}\",\n  \"description\": \"Updated description\"\n}" },
+            "url": "{{baseUrl}}/api/v1/modules/{{tempModuleId}}"
+          }
+        },
+        {
+          "name": "JrReconciler Create Temp Topic (201)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 201', () => pm.response.to.have.status(201));",
+            "pm.collectionVariables.set('tempTopicId', pm.response.json().data.topicId);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jrToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"moduleId\": {{tempModuleId}},\n  \"topicName\": \"PM Topic {{runTag}}\",\n  \"targetHours\": 2.5\n}" },
+            "url": "{{baseUrl}}/api/v1/modules/topics"
+          }
+        },
+        {
+          "name": "JrReconciler Assign Module to Temp Batch (201)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 201', () => pm.response.to.have.status(201));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jrToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"batchId\": {{tempBatchId}},\n  \"moduleId\": {{tempModuleId}}\n}" },
+            "url": "{{baseUrl}}/api/v1/batches/assign-module"
+          }
+        },
+        {
+          "name": "JrReconciler Unassign Module from Temp Batch (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jrToken}}" }],
+            "url": "{{baseUrl}}/api/v1/batches/{{tempBatchId}}/modules/{{tempModuleId}}"
+          }
+        },
+        {
+          "name": "Admin Delete Temp Batch (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/batches/{{tempBatchId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Progress & Dual-Tier Reconcile (E2E + Guards)",
+      "item": [
+        {
+          "name": "Admin GET /api/v1/progress (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));",
+            "pm.test('Returns array', () => pm.expect(pm.response.json().data).to.be.an('array'));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/progress"
+          }
+        },
+        {
+          "name": "Create Temp Progress for Trainee (201)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 201', () => pm.response.to.have.status(201));",
+            "pm.collectionVariables.set('tempProgressId', pm.response.json().data.progressId);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"memberId\": {{traineeId}},\n  \"topicId\": {{tempTopicId}},\n  \"hoursSpent\": 1.0,\n  \"status\": \"In Progress\"\n}" },
+            "url": "{{baseUrl}}/api/v1/progress"
+          }
+        },
+        {
+          "name": "Jr Reconcile Before Completed Blocked (409)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 409', () => pm.response.to.have.status(409));"
+          ] } }],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jrToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"decision\": \"Approved\",\n  \"remarks\": \"Should fail\"\n}" },
+            "url": "{{baseUrl}}/api/v1/progress/{{tempProgressId}}/reconcile/junior"
+          }
+        },
+        {
+          "name": "Trainee Marks Progress Completed (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));",
+            "pm.test('Status is Completed', () => pm.expect(pm.response.json().data.status).to.eql('Completed'));"
+          ] } }],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{traineeToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"hoursSpent\": 2.5,\n  \"status\": \"Completed\"\n}" },
+            "url": "{{baseUrl}}/api/v1/progress/{{tempProgressId}}/status"
+          }
+        },
+        {
+          "name": "JrReconciler Blocked From Senior Tier (403)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 403', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jrToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"decision\": \"Approved\"\n}" },
+            "url": "{{baseUrl}}/api/v1/progress/{{tempProgressId}}/reconcile/senior"
+          }
+        },
+        {
+          "name": "SrReconciler Before Jr Approval Blocked (409)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 409', () => pm.response.to.have.status(409));"
+          ] } }],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{srToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"decision\": \"Approved\"\n}" },
+            "url": "{{baseUrl}}/api/v1/progress/{{tempProgressId}}/reconcile/senior"
+          }
+        },
+        {
+          "name": "JrReconciler Approves w/ Remarks (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));",
+            "const d = pm.response.json().data;",
+            "pm.test('jrReconcile=Approved & remarks saved', () => {",
+            "  pm.expect(d.jrReconcile).to.eql('Approved');",
+            "  pm.expect(d.jrRemarks).to.include('Postman Jr');",
+            "});"
+          ] } }],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jrToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"decision\": \"Approved\",\n  \"remarks\": \"Postman Jr approved\"\n}" },
+            "url": "{{baseUrl}}/api/v1/progress/{{tempProgressId}}/reconcile/junior"
+          }
+        },
+        {
+          "name": "SrReconciler Approves w/ Remarks (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));",
+            "const d = pm.response.json().data;",
+            "pm.test('srReconcile=Approved & remarks saved', () => {",
+            "  pm.expect(d.srReconcile).to.eql('Approved');",
+            "  pm.expect(d.srRemarks).to.include('Postman Sr');",
+            "});"
+          ] } }],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{srToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"decision\": \"Approved\",\n  \"remarks\": \"Postman Sr approved\"\n}" },
+            "url": "{{baseUrl}}/api/v1/progress/{{tempProgressId}}/reconcile/senior"
+          }
+        },
+        {
+          "name": "Cleanup - Soft-Delete Temp Progress (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/progress/{{tempProgressId}}"
+          }
+        },
+        {
+          "name": "Cleanup - Soft-Delete Temp Topic (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jrToken}}" }],
+            "url": "{{baseUrl}}/api/v1/modules/topics/{{tempTopicId}}"
+          }
+        },
+        {
+          "name": "Cleanup - Soft-Delete Temp Module (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jrToken}}" }],
+            "url": "{{baseUrl}}/api/v1/modules/{{tempModuleId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Discussions (Ownership & Moderation)",
+      "item": [
+        {
+          "name": "Trainee Post Question (201)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 201', () => pm.response.to.have.status(201));",
+            "pm.collectionVariables.set('tempDiscussionId', pm.response.json().data.discussionId);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{traineeToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"batchId\": 1,\n  \"topicId\": 1,\n  \"message\": \"Automated Postman test question {{runTag}}\"\n}" },
+            "url": "{{baseUrl}}/api/v1/discussions"
+          }
+        },
+        {
+          "name": "Trainee Edit Own Question (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{traineeToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"message\": \"Edited Postman test question {{runTag}}\"\n}" },
+            "url": "{{baseUrl}}/api/v1/discussions/{{tempDiscussionId}}"
+          }
+        },
+        {
+          "name": "JrReconciler Edit Trainee Post Blocked (403)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 403', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{jrToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"message\": \"Tampered\"\n}" },
+            "url": "{{baseUrl}}/api/v1/discussions/{{tempDiscussionId}}"
+          }
+        },
+        {
+          "name": "JrReconciler Delete Trainee Post Blocked (403)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 403', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jrToken}}" }],
+            "url": "{{baseUrl}}/api/v1/discussions/{{tempDiscussionId}}"
+          }
+        },
+        {
+          "name": "Trainee Soft-Delete Own Post (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 200', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{traineeToken}}" }],
+            "url": "{{baseUrl}}/api/v1/discussions/{{tempDiscussionId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Removed Endpoints Verification (404)",
+      "item": [
+        {
+          "name": "Removed - /api/auth/register (404)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 404 or 405', () => pm.expect([404, 405]).to.include(pm.response.code));"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"x@y.com\",\n  \"password\": \"pw\"\n}" },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        },
+        {
+          "name": "Removed - /api/v1/batches/paged (404)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 404', () => pm.response.to.have.status(404));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/batches/paged"
+          }
+        },
+        {
+          "name": "Removed - /api/v1/progress/paged (404)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 404', () => pm.response.to.have.status(404));"
+          ] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/progress/paged"
+          }
+        },
+        {
+          "name": "Removed - /api/v1/diagnostics/info (404)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status 404', () => pm.response.to.have.status(404));"
+          ] } }],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/diagnostics/info" }
+        }
+      ]
+    }
+  ]
+}

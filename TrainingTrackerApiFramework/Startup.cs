@@ -114,6 +114,8 @@ namespace TrainingTrackerApiFramework
                     c.IncludeXmlComments(xmlPath);
                 }
 
+                c.OperationFilter<SwaggerFileUploadOperationFilter>();
+
                 c.ApiKey("Bearer")
                  .Description("Enter: Bearer {your JWT token}")
                  .Name("Authorization")
