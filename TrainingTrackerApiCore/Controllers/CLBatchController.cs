@@ -1,22 +1,22 @@
 // Module Name: CLBatchController.cs
-// Purpose: Thin ASP.NET Core v1.0 controller for training batches and module assignments.
-// Description: Uses constructor DI for BLBatch, route constraints ({id:int:min(1)}), and
-//              AdminOnly policy authorization returning standardized Response envelopes.
+// Purpose: Thin ASP.NET Core controller for training batches and batch-module assignments.
+// Description: Admin-only batch CRUD, ReconcilerOrAdmin batch reads & module assignment/unassignment,
+//              and authenticated my-batch lookup for Trainees.
 // Author: Milan Bhadarka
 
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TrainingTrackerApiCore.BL;
-using TrainingTrackerApiCore.Models;
 using TrainingTrackerApiCore.Models.DTO;
 
 namespace TrainingTrackerApiCore.Controllers
 {
     /// <summary>
-    /// Version 1.0 controller for managing training batches and batch-module mappings.
+    /// Controller for managing training batches and batch-module mappings.
     /// </summary>
     [ApiController]
-    [Route("api/v1/batches")]
+    [Route("api/batches")]
     public class CLBatchController : ControllerBase
     {
         private readonly BLBatch _blBatch;
@@ -31,14 +31,14 @@ namespace TrainingTrackerApiCore.Controllers
         }
 
         /// <summary>
-        /// Retrieves all active training batches (Version 1.0 contract, cached 60s).
+        /// Retrieves all active training batches (ReconcilerOrAdmin, cached 60s).
         /// </summary>
         /// <remarks>
-        /// Called from: Client HTTP GET /api/v1/batches
+        /// Called from: Client HTTP GET /api/batches
         /// </remarks>
         /// <returns>HTTP 200 OK with active Batch list.</returns>
         [HttpGet]
-        [AllowAnonymous]
+        [Authorize(Policy = "ReconcilerOrAdmin")]
         public IActionResult GetAll()
         {
             var list = _blBatch.GetAllActive();
@@ -46,39 +46,31 @@ namespace TrainingTrackerApiCore.Controllers
         }
 
         /// <summary>
-        /// Retrieves server-side paged, filtered, and sorted active batches.
+        /// Retrieves the authenticated caller's own assigned batch (Trainee friendly).
         /// </summary>
         /// <remarks>
-        /// Called from: Client HTTP GET /api/v1/batches/paged
+        /// Called from: Client HTTP GET /api/batches/my-batch
         /// </remarks>
-        /// <param name="page">1-based page number.</param>
-        /// <param name="pageSize">Records per page.</param>
-        /// <param name="search">Optional batch name filter.</param>
-        /// <param name="sortBy">Sort key (batchId, batchName, startDate, endDate).</param>
-        /// <param name="sortDesc">Sort descending flag.</param>
-        /// <returns>HTTP 200 OK with paged batch result.</returns>
-        [HttpGet("paged")]
+        /// <returns>HTTP 200 OK with assigned Batch entity or null.</returns>
+        [HttpGet("my-batch")]
         [Authorize]
-        public async Task<IActionResult> GetPaged(
-            [FromQuery] int page = 1,
-            [FromQuery] int pageSize = 10,
-            [FromQuery] string? search = null,
-            [FromQuery] string? sortBy = "batchId",
-            [FromQuery] bool sortDesc = false)
+        public IActionResult GetMyBatch()
         {
-            var paged = await _blBatch.GetPagedBatchesAsync(page, pageSize, search, sortBy, sortDesc);
-            return Ok(Models.Response.Success(paged, "Paged batches retrieved successfully."));
+            int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out int memberId);
+            var batch = _blBatch.GetMyBatch(memberId);
+            return Ok(Models.Response.Success(batch, batch == null ? "No batch is assigned to your account." : "Assigned batch loaded."));
         }
 
         /// <summary>
-        /// Retrieves a single active batch by ID.
+        /// Retrieves a single active batch by ID (ReconcilerOrAdmin).
         /// </summary>
         /// <remarks>
-        /// Called from: Client HTTP GET /api/v1/batches/{id}
+        /// Called from: Client HTTP GET /api/batches/{id}
         /// </remarks>
-        /// <param name="id">Positive batch ID (route constraint min(1)).</param>
+        /// <param name="id">Positive batch ID.</param>
         /// <returns>HTTP 200 OK with matching Batch entity.</returns>
         [HttpGet("{id:int:min(1)}")]
+        [Authorize(Policy = "ReconcilerOrAdmin")]
         public IActionResult GetById([FromRoute] int id)
         {
             var batch = _blBatch.GetById(id);
@@ -86,10 +78,36 @@ namespace TrainingTrackerApiCore.Controllers
         }
 
         /// <summary>
+        /// Lists active modules assigned to a batch (Trainees restricted strictly to their own batch).
+        /// </summary>
+        /// <remarks>
+        /// Called from: Client HTTP GET /api/batches/{id}/modules
+        /// </remarks>
+        /// <param name="id">Batch ID.</param>
+        /// <returns>HTTP 200 OK with dtoBatchModuleView list.</returns>
+        [HttpGet("{id:int:min(1)}/modules")]
+        [Authorize]
+        public async Task<IActionResult> GetBatchModules([FromRoute] int id)
+        {
+            string role = User.FindFirstValue(ClaimTypes.Role) ?? "Trainee";
+            if (string.Equals(role, "Trainee", StringComparison.OrdinalIgnoreCase))
+            {
+                int.TryParse(User.FindFirstValue("batchId"), out int ownBatchId);
+                if (ownBatchId != id)
+                {
+                    throw new UnauthorizedAccessException("Trainees can only view modules assigned to their own batch.");
+                }
+            }
+
+            var modules = await _blBatch.GetBatchModulesAsync(id);
+            return Ok(Models.Response.Success(modules, $"Loaded {modules.Count} assigned module(s) for Batch #{id}."));
+        }
+
+        /// <summary>
         /// Creates a new training batch (AdminOnly policy).
         /// </summary>
         /// <remarks>
-        /// Called from: Client HTTP POST /api/v1/batches
+        /// Called from: Client HTTP POST /api/batches
         /// </remarks>
         /// <param name="dto">Batch creation payload.</param>
         /// <returns>HTTP 201 Created with newly created Batch entity.</returns>
@@ -106,7 +124,7 @@ namespace TrainingTrackerApiCore.Controllers
         /// Updates an existing active training batch (AdminOnly policy).
         /// </summary>
         /// <remarks>
-        /// Called from: Client HTTP PUT /api/v1/batches/{id}
+        /// Called from: Client HTTP PUT /api/batches/{id}
         /// </remarks>
         /// <param name="id">Target batch ID.</param>
         /// <param name="dto">Updated batch payload.</param>
@@ -121,15 +139,15 @@ namespace TrainingTrackerApiCore.Controllers
         }
 
         /// <summary>
-        /// Assigns a syllabus module to a batch and seeds trainee Progress rows (AdminOnly policy).
+        /// Assigns a syllabus module to a batch and seeds trainee Progress rows (ReconcilerOrAdmin).
         /// </summary>
         /// <remarks>
-        /// Called from: Client HTTP POST /api/v1/batches/assign-module
+        /// Called from: Client HTTP POST /api/batches/assign-module
         /// </remarks>
         /// <param name="dto">Batch and module ID assignment payload.</param>
         /// <returns>HTTP 201 Created with saved BatchModule mapping.</returns>
         [HttpPost("assign-module")]
-        [Authorize(Policy = "AdminOnly")]
+        [Authorize(Policy = "ReconcilerOrAdmin")]
         public IActionResult AssignModule([FromBody] dtoAssignBatchModule dto)
         {
             var mapping = _blBatch.AssignModule(dto);
@@ -138,10 +156,28 @@ namespace TrainingTrackerApiCore.Controllers
         }
 
         /// <summary>
+        /// Unassigns a module from a batch if no approved trainee history exists (ReconcilerOrAdmin).
+        /// </summary>
+        /// <remarks>
+        /// Called from: Client HTTP DELETE /api/batches/{id}/modules/{moduleId}
+        /// </remarks>
+        /// <param name="id">Batch ID.</param>
+        /// <param name="moduleId">Module ID.</param>
+        /// <returns>HTTP 200 OK confirming unassignment.</returns>
+        [HttpDelete("{id:int:min(1)}/modules/{moduleId:int:min(1)}")]
+        [Authorize(Policy = "ReconcilerOrAdmin")]
+        public IActionResult UnassignModule([FromRoute] int id, [FromRoute] int moduleId)
+        {
+            _blBatch.UnassignModule(id, moduleId);
+            return Ok(Models.Response.Success(new { BatchId = id, ModuleId = moduleId, Unassigned = true },
+                $"Module #{moduleId} unassigned from Batch #{id}."));
+        }
+
+        /// <summary>
         /// Soft-deletes (deactivates) an active training batch (AdminOnly policy).
         /// </summary>
         /// <remarks>
-        /// Called from: Client HTTP DELETE /api/v1/batches/{id}
+        /// Called from: Client HTTP DELETE /api/batches/{id}
         /// </remarks>
         /// <param name="id">Target batch ID.</param>
         /// <returns>HTTP 200 OK confirming deactivation.</returns>

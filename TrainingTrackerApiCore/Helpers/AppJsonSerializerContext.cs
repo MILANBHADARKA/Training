@@ -23,8 +23,6 @@ namespace TrainingTrackerApiCore.Helpers
     [JsonSerializable(typeof(List<Module>))]
     [JsonSerializable(typeof(Batch))]
     [JsonSerializable(typeof(List<Batch>))]
-    [JsonSerializable(typeof(dtoBatchV2))]
-    [JsonSerializable(typeof(List<dtoBatchV2>))]
     [JsonSerializable(typeof(dtoDashboardSummary))]
     [JsonSerializable(typeof(List<dtoDashboardSummary>))]
     [JsonSerializable(typeof(dtoAuditEvent))]

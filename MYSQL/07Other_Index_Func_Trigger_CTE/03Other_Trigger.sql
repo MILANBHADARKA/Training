@@ -8,35 +8,61 @@ CREATE TRIGGER trg_progress_completed
 BEFORE UPDATE ON progress
 FOR EACH ROW
 BEGIN
-    -- 1. Completion date & stage reset when topic status changes
+
+    -- Progress completion logic
     IF NEW.status = 'Completed' AND OLD.status <> 'Completed' THEN
         SET NEW.completed_on = CURRENT_DATE();
     ELSEIF NEW.status <> 'Completed' THEN
         SET NEW.completed_on = NULL;
+
         SET NEW.jr_reconcile = 'Pending';
         SET NEW.jr_reconciler_id = NULL;
         SET NEW.jr_approved_on = NULL;
+        SET NEW.jr_remarks = NULL;
+
         SET NEW.sr_reconcile = 'Pending';
         SET NEW.sr_reconciler_id = NULL;
         SET NEW.sr_approved_on = NULL;
+        SET NEW.sr_remarks = NULL;
     END IF;
 
-    -- 2. Junior Reconcile timestamp & Senior reset if Junior is no longer Approved
-    IF NEW.jr_reconcile = 'Approved' AND OLD.jr_reconcile <> 'Approved' THEN
+    -- JR reconciliation logic
+    IF NEW.jr_reconcile = 'Approved'
+       AND OLD.jr_reconcile <> 'Approved' THEN
+
         SET NEW.jr_approved_on = CURRENT_TIMESTAMP();
+
     ELSEIF NEW.jr_reconcile <> 'Approved' THEN
+
         SET NEW.jr_approved_on = NULL;
+
         SET NEW.sr_reconcile = 'Pending';
         SET NEW.sr_reconciler_id = NULL;
         SET NEW.sr_approved_on = NULL;
+        SET NEW.sr_remarks = NULL;
+
     END IF;
 
-    -- 3. Senior Reconcile timestamp
-    IF NEW.sr_reconcile = 'Approved' AND OLD.sr_reconcile <> 'Approved' THEN
+    -- JR remarks logic
+    IF NEW.jr_reconcile = 'Pending' THEN
+        SET NEW.jr_remarks = NULL;
+    END IF;
+
+    -- SR reconciliation logic
+    IF NEW.sr_reconcile = 'Approved'
+       AND OLD.sr_reconcile <> 'Approved' THEN
+
         SET NEW.sr_approved_on = CURRENT_TIMESTAMP();
+
     ELSEIF NEW.sr_reconcile <> 'Approved' THEN
         SET NEW.sr_approved_on = NULL;
     END IF;
+
+    -- SR remarks logic
+    IF NEW.sr_reconcile = 'Pending' THEN
+        SET NEW.sr_remarks = NULL;
+    END IF;
+
 END$$
 
 DELIMITER ;

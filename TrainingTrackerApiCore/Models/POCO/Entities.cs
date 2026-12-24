@@ -21,6 +21,9 @@ namespace TrainingTrackerApiCore.Models.POCO
         [Required]
         [Alias("role_name")]
         public string RoleName { get; set; } = string.Empty;
+
+        [Alias("is_active")]
+        public bool IsActive { get; set; } = true;
     }
 
     /// <summary>
@@ -221,11 +224,20 @@ namespace TrainingTrackerApiCore.Models.POCO
         [Alias("jr_approved_on")]
         public DateTime? JrApprovedOn { get; set; }
 
+        [Alias("jr_remarks")]
+        public string? JrRemarks { get; set; }
+
         [Alias("sr_reconciler_id")]
         public int? SrReconcilerId { get; set; }
 
         [Alias("sr_approved_on")]
         public DateTime? SrApprovedOn { get; set; }
+
+        [Alias("sr_remarks")]
+        public string? SrRemarks { get; set; }
+
+        [Alias("is_active")]
+        public bool IsActive { get; set; } = true;
 
         [Alias("created_at")]
         public DateTime? CreatedAt { get; set; } = DateTime.UtcNow;

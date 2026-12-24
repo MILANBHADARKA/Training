@@ -44,16 +44,19 @@ builder.Services.AddSingleton<JwtHelper>();                       // Singleton s
 builder.Services.AddTransient<PasswordHelper>();                  // Transient stateless crypto helper
 builder.Services.AddTransient<ValidationHelper>();                // Transient stateless DTO validator
 
-builder.Services.AddScoped<DbSchemaInitializer>();                // Scoped DB initializer, 
+builder.Services.AddScoped<DbSchemaInitializer>();                // Scoped DB initializer
 builder.Services.AddScoped<DbBatch>();                            // Scoped SQL query helpers
 builder.Services.AddScoped<DbProgress>();
 builder.Services.AddScoped<DbDiscussion>();
+builder.Services.AddScoped<DbAnalytics>();
 
 builder.Services.AddScoped<BLAuth>();                             // Scoped Business Logic (once per HTTP request)
+builder.Services.AddScoped<BLRole>();
 builder.Services.AddScoped<BLBatch>();
 builder.Services.AddScoped<BLModule>();
 builder.Services.AddScoped<BLProgress>();
 builder.Services.AddScoped<BLDiscussion>();
+builder.Services.AddScoped<BLAnalytics>();
 
 // 3. System.Text.Json + Compile-Time Source Generator
 builder.Services.ConfigureHttpJsonOptions(options =>           
@@ -129,11 +132,13 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
     });
 
-// 7. Policy-Based Authorization
+// 7. Policy-Based Authorization (4-role separation of duties!)
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("AdminOnly", policy => policy.RequireRole("Admin"));
-    options.AddPolicy("ReconcilerOrAdmin", policy => policy.RequireRole("Reconciler", "Admin"));
+    options.AddPolicy("JrReconcilerOrAdmin", policy => policy.RequireRole("JrReconciler", "Admin"));
+    options.AddPolicy("SrReconcilerOrAdmin", policy => policy.RequireRole("SrReconciler", "Admin"));
+    options.AddPolicy("ReconcilerOrAdmin", policy => policy.RequireRole("JrReconciler", "SrReconciler", "Admin"));
 });
 
 // 8. Built-in Rate Limiting (Sliding Window for Login + Fixed Window for general Minimal APIs)
@@ -206,6 +211,13 @@ builder.Services.AddSwaggerGen(c =>
 
 // PHASE 2: BUILD & MIDDLEWARE PIPELINE 
 var app = builder.Build();
+
+// Ensure isolated training_tracker_core_demo schema, migrations, triggers, view, and seed data exist
+using (var scope = app.Services.CreateScope())
+{
+    var initializer = scope.ServiceProvider.GetRequiredService<DbSchemaInitializer>();
+    await initializer.InitializeAsync();
+}
 
 // Forwarded headers support when running behind Linux Nginx reverse proxy
 app.UseForwardedHeaders(new ForwardedHeadersOptions

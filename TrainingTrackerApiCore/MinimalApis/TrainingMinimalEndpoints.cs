@@ -26,7 +26,7 @@ namespace TrainingTrackerApiCore.MinimalApis
         /// Called from: Program.cs startup pipeline configuration
         /// Process Logic:
         /// 1. Maps unauthenticated GET /api/minimal/health endpoint.
-        /// 2. Maps /api/v1/minimal/modules group with Authorization and GeneralApiLimiter.
+        /// 2. Maps /api/minimal/modules group with Authorization and GeneralApiLimiter.
         /// 3. Maps GET /api/minimal/audit-events/sample showcasing System.Text.Json polymorphism + source gen.
         /// </remarks>
         /// <param name="app">Configured WebApplication host instance.</param>
@@ -45,7 +45,7 @@ namespace TrainingTrackerApiCore.MinimalApis
                .WithTags("Minimal APIs");
 
             // 2. Grouped Minimal API endpoints with shared route prefix, AuthZ policy, and Rate Limiting
-            var modules = app.MapGroup("/api/v1/minimal/modules")
+            var modules = app.MapGroup("/api/minimal/modules")
                              .RequireAuthorization()
                              .RequireRateLimiting("GeneralApiLimiter")
                              .WithTags("Minimal APIs");
@@ -63,7 +63,7 @@ namespace TrainingTrackerApiCore.MinimalApis
                         title: "Module Not Found",
                         detail: $"No active module exists with ID {id}.",
                         statusCode: StatusCodes.Status404NotFound,
-                        instance: $"/api/v1/minimal/modules/{id}");
+                        instance: $"/api/minimal/modules/{id}");
                 }
 
                 object payload = includeTopics
@@ -72,46 +72,6 @@ namespace TrainingTrackerApiCore.MinimalApis
 
                 return Results.Ok(Response.Success(payload, $"Module #{id} retrieved via Minimal API."));
             });
-
-            // MapPost with [FromBody] + IEndpointFilter validation + Policy-based Authorization
-            modules.MapPost("/", (
-                [FromBody] dtoModule dto,
-                [FromServices] BLModule blModule) =>
-            {
-                var created = blModule.CreateModule(dto);
-                return Results.Created(
-                    $"/api/v1/minimal/modules/{created.ModuleId}",
-                    Response.Success(created, $"Module '{created.ModuleName}' created via Minimal API."));
-            })
-            .RequireAuthorization("AdminOnly")
-            .AddEndpointFilter<DtoValidationFilter<dtoModule>>();
-
-            // 3. System.Text.Json Polymorphism & Source Generator showcase endpoint
-            app.MapGet("/api/minimal/audit-events/sample", () =>
-            {
-                List<dtoAuditEvent> events = new()
-                {
-                    new ProgressLoggedEvent
-                    {
-                        ActorMemberId = 3,
-                        ProgressId = 3,
-                        HoursSpent = 6.0m,
-                        NewStatus = "Completed"
-                    },
-                    new ReconcileDecisionEvent
-                    {
-                        ActorMemberId = 2,
-                        ProgressId = 3,
-                        Tier = "Junior",
-                        Decision = "Approved"
-                    }
-                };
-
-                // Serializes using compile-time Source Generator (zero runtime reflection!)
-                string json = JsonSerializer.Serialize(events, AppJsonSerializerContext.Default.ListdtoAuditEvent);
-                return Results.Content(json, "application/json");
-            })
-            .WithTags("Minimal APIs");
 
             return app;
         }

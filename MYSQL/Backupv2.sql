@@ -1,3 +1,5 @@
+CREATE DATABASE  IF NOT EXISTS `trainingtracker` /*!40100 DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci */ /*!80016 DEFAULT ENCRYPTION='N' */;
+USE `trainingtracker`;
 -- MySQL dump 10.13  Distrib 8.0.27, for Win64 (x86_64)
 --
 -- Host: 127.0.0.1    Database: trainingtracker
@@ -312,7 +314,9 @@ SET @saved_cs_client     = @@character_set_client;
  1 AS `hours_spent`,
  1 AS `target_hours`,
  1 AS `jr_reconcile`,
- 1 AS `sr_reconcile`*/;
+ 1 AS `jr_remarks`,
+ 1 AS `sr_reconcile`,
+ 1 AS `sr_remarks`*/;
 SET character_set_client = @saved_cs_client;
 
 --
@@ -328,7 +332,7 @@ SET character_set_client = @saved_cs_client;
 /*!50001 SET collation_connection      = utf8mb4_0900_ai_ci */;
 /*!50001 CREATE ALGORITHM=UNDEFINED */
 /*!50013 DEFINER=`Admin`@`localhost` SQL SECURITY DEFINER */
-/*!50001 VIEW `vw_memberprogressdashboard` AS select `m`.`member_id` AS `member_id`,`m`.`member_name` AS `member_name`,coalesce(`b`.`batch_name`,'Unassigned') AS `batch_name`,`mo`.`module_name` AS `module_name`,`t`.`topic_name` AS `topic_name`,`p`.`status` AS `status`,`p`.`hours_spent` AS `hours_spent`,`t`.`target_hours` AS `target_hours`,`p`.`jr_reconcile` AS `jr_reconcile`,`p`.`sr_reconcile` AS `sr_reconcile` from ((((`progress` `p` join `members` `m` on((`p`.`member_id` = `m`.`member_id`))) left join `batches` `b` on((`m`.`batch_id` = `b`.`batch_id`))) join `topics` `t` on((`p`.`topic_id` = `t`.`topic_id`))) join `modules` `mo` on((`t`.`module_id` = `mo`.`module_id`))) where ((`m`.`is_active` = 1) and (`mo`.`is_active` = 1) and (`t`.`is_active` = 1)) */;
+/*!50001 VIEW `vw_memberprogressdashboard` AS select `m`.`member_id` AS `member_id`,`m`.`member_name` AS `member_name`,coalesce(`b`.`batch_name`,'Unassigned') AS `batch_name`,`mo`.`module_name` AS `module_name`,`t`.`topic_name` AS `topic_name`,`p`.`status` AS `status`,`p`.`hours_spent` AS `hours_spent`,`t`.`target_hours` AS `target_hours`,`p`.`jr_reconcile` AS `jr_reconcile`,`p`.`jr_remarks` AS `jr_remarks`,`p`.`sr_reconcile` AS `sr_reconcile`,`p`.`sr_remarks` AS `sr_remarks` from ((((`progress` `p` join `members` `m` on((`p`.`member_id` = `m`.`member_id`))) left join `batches` `b` on((`m`.`batch_id` = `b`.`batch_id`))) join `topics` `t` on((`p`.`topic_id` = `t`.`topic_id`))) join `modules` `mo` on((`t`.`module_id` = `mo`.`module_id`))) where ((`m`.`is_active` = 1) and (`mo`.`is_active` = 1) and (`t`.`is_active` = 1) and (`p`.`is_active` = 1)) */;
 /*!50001 SET character_set_client      = @saved_cs_client */;
 /*!50001 SET character_set_results     = @saved_cs_results */;
 /*!50001 SET collation_connection      = @saved_col_connection */;
@@ -342,4 +346,4 @@ SET character_set_client = @saved_cs_client;
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
 
--- Dump completed on 2026-12-23 11:36:10
+-- Dump completed on 2026-12-23 12:15:13

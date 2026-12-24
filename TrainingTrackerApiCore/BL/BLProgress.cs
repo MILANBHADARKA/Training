@@ -1,7 +1,7 @@
 // Module Name: BLProgress.cs
-// Purpose: DI-ready business logic for progress logging, Jr/Sr reconciliation, and dashboards.
-// Description: Records metrics via ApiMetrics, logs structured events via ILogger, enforces
-//              stage ordering (Completed -> Jr Approved -> Sr), and delegates SQL reads to DbProgress.
+// Purpose: DI-ready business logic for progress CRUD, dual-tier Jr/Sr reconciliation, and sync.
+// Description: Enforces strict separation of duties (Completed -> Jr Approved -> Sr Approved),
+//              captures Jr/Sr remarks, supports soft-delete, logs structured events, and records metrics.
 // Author: Milan Bhadarka
 
 using System.Data;
@@ -14,7 +14,7 @@ using TrainingTrackerApiCore.Models.POCO;
 namespace TrainingTrackerApiCore.BL
 {
     /// <summary>
-    /// Manages topic progress updates, reconciliation rules, and completion analytics (Scoped DI).
+    /// Manages topic progress CRUD, dual-tier reconciliation, queues, and batch syncing (Scoped DI).
     /// </summary>
     public class BLProgress
     {
@@ -28,7 +28,7 @@ namespace TrainingTrackerApiCore.BL
         /// Initializes BLProgress with DI-managed database, query helper, validator, metrics, and logger.
         /// </summary>
         /// <param name="connHelper">Connection factory for OrmLite access.</param>
-        /// <param name="dbProgress">Async SQL helper for paging, pending queues, and 2D dashboards.</param>
+        /// <param name="dbProgress">Async SQL helper for progress queries, queues, and 2D dashboards.</param>
         /// <param name="validator">DataAnnotations DTO validator.</param>
         /// <param name="metrics">Application metrics recorder.</param>
         /// <param name="logger">Structured logger for progress events.</param>
@@ -47,62 +47,147 @@ namespace TrainingTrackerApiCore.BL
         }
 
         /// <summary>
-        /// Retrieves server-side paged, filtered, and sorted progress records.
+        /// Retrieves active progress records with optional memberId, status, and text search filters.
         /// </summary>
         /// <remarks>
-        /// Called from: CLProgressController.GetPaged()
-        /// Process Logic:
-        /// 1. Delegates parameterized JOIN + LIMIT/OFFSET query to DbProgress.GetPagedProgressAsync().
+        /// Called from: CLProgressController.GetAll()
         /// </remarks>
-        /// <param name="page">1-based page number.</param>
-        /// <param name="pageSize">Records per page.</param>
         /// <param name="memberId">Optional member filter (forced to caller ID for Trainees).</param>
-        /// <param name="status">Optional progress status filter.</param>
-        /// <param name="search">Optional text search across member, module, or topic.</param>
-        /// <param name="sortBy">Sort key.</param>
-        /// <param name="sortDesc">Sort descending flag.</param>
-        /// <returns>Paged progress result DTO.</returns>
-        public Task<dtoPagedResult<dtoProgressView>> GetPagedProgressAsync(
-            int page,
-            int pageSize,
+        /// <param name="status">Optional status filter.</param>
+        /// <param name="search">Optional text search filter.</param>
+        /// <returns>List of dtoProgressView records.</returns>
+        public Task<List<dtoProgressView>> GetProgressListAsync(
             int? memberId,
             string? status,
-            string? search,
-            string? sortBy,
-            bool sortDesc)
+            string? search)
         {
-            return _dbProgress.GetPagedProgressAsync(page, pageSize, memberId, status, search, sortBy, sortDesc);
+            return _dbProgress.GetProgressListAsync(memberId, status, search);
+        }
+
+        /// <summary>
+        /// Retrieves a single active joined progress record, enforcing Trainee ownership.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLProgressController.GetById()
+        /// </remarks>
+        /// <param name="progressId">Progress record ID.</param>
+        /// <param name="callerMemberId">Authenticated caller member ID.</param>
+        /// <param name="callerRole">Authenticated caller role name.</param>
+        /// <returns>Joined dtoProgressView record.</returns>
+        public async Task<dtoProgressView> GetProgressViewByIdAsync(int progressId, int callerMemberId, string callerRole)
+        {
+            var view = await _dbProgress.GetProgressViewByIdAsync(progressId)
+                ?? throw new KeyNotFoundException($"Active Progress record ID {progressId} was not found.");
+
+            if (string.Equals(callerRole, "Trainee", StringComparison.OrdinalIgnoreCase) && view.MemberId != callerMemberId)
+            {
+                throw new UnauthorizedAccessException("Trainees can only view their own progress records.");
+            }
+
+            return view;
         }
 
         /// <summary>
         /// Retrieves completed topic rows awaiting Junior or Senior reconciliation.
         /// </summary>
-        /// <remarks>
-        /// Called from: CLProgressController.GetPending()
-        /// </remarks>
         /// <returns>List of pending reconciliation items.</returns>
         public Task<List<dtoProgressView>> GetPendingReconciliationsAsync() => _dbProgress.GetPendingReconciliationsAsync();
 
         /// <summary>
+        /// Retrieves items waiting for Junior reconciliation approval.
+        /// </summary>
+        /// <returns>List of Junior pending items.</returns>
+        public Task<List<dtoProgressView>> GetJuniorPendingAsync() => _dbProgress.GetJuniorPendingAsync();
+
+        /// <summary>
+        /// Retrieves Junior reconciliation history (scoped to caller unless Admin requests all).
+        /// </summary>
+        /// <param name="reconcilerId">Optional Junior reconciler ID filter.</param>
+        /// <returns>List of reviewed Junior items.</returns>
+        public Task<List<dtoProgressView>> GetJuniorHistoryAsync(int? reconcilerId) => _dbProgress.GetJuniorHistoryAsync(reconcilerId);
+
+        /// <summary>
+        /// Retrieves Junior-approved items waiting for Senior reconciliation approval.
+        /// </summary>
+        /// <returns>List of Senior pending items.</returns>
+        public Task<List<dtoProgressView>> GetSeniorPendingAsync() => _dbProgress.GetSeniorPendingAsync();
+
+        /// <summary>
+        /// Retrieves Senior reconciliation history (scoped to caller unless Admin requests all).
+        /// </summary>
+        /// <param name="reconcilerId">Optional Senior reconciler ID filter.</param>
+        /// <returns>List of reviewed Senior items.</returns>
+        public Task<List<dtoProgressView>> GetSeniorHistoryAsync(int? reconcilerId) => _dbProgress.GetSeniorHistoryAsync(reconcilerId);
+
+        /// <summary>
         /// Retrieves 2-dimensional GROUP BY completion dashboard (Member x Module).
         /// </summary>
-        /// <remarks>
-        /// Called from: CLProgressController.GetDashboard()
-        /// </remarks>
         /// <returns>List of dtoDashboardSummary entries.</returns>
         public Task<List<dtoDashboardSummary>> GetDashboardReportAsync() => _dbProgress.GetDashboardMemberByModuleAsync();
+
+        /// <summary>
+        /// Manually creates a progress record for a trainee and topic (Admin/Reconciler).
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLProgressController.CreateProgress()
+        /// </remarks>
+        /// <param name="dto">Progress creation DTO.</param>
+        /// <returns>Created Progress POCO.</returns>
+        public Progress CreateProgress(dtoCreateProgress dto)
+        {
+            _validator.ValidateOrThrow(dto);
+
+            using var db = _connHelper.OpenOrmLiteConnection();
+            using var trans = db.OpenTransaction();
+
+            if (!db.Exists<Member>(m => m.MemberId == dto.MemberId && m.IsActive))
+                throw new KeyNotFoundException($"Active Member ID {dto.MemberId} was not found.");
+
+            if (!db.Exists<Topic>(t => t.TopicId == dto.TopicId && t.IsActive))
+                throw new KeyNotFoundException($"Active Topic ID {dto.TopicId} was not found.");
+
+            var existing = db.Single<Progress>(p => p.MemberId == dto.MemberId && p.TopicId == dto.TopicId);
+            if (existing != null)
+            {
+                if (existing.IsActive)
+                    throw new InvalidOperationException($"Progress already exists for Member #{dto.MemberId} and Topic #{dto.TopicId}.");
+
+                // Reactivate soft-deleted row cleanly while resetting reconciliations
+                existing.IsActive = true;
+                existing.HoursSpent = dto.HoursSpent;
+                existing.Status = dto.Status;
+                existing.CompletedOn = string.Equals(dto.Status, "Completed", StringComparison.OrdinalIgnoreCase) ? DateTime.Today : null;
+                ResetReconciliationFields(existing);
+                existing.UpdatedAt = DateTime.UtcNow;
+                db.Update(existing);
+                trans.Commit();
+                return db.SingleById<Progress>(existing.ProgressId);
+            }
+
+            var record = new Progress
+            {
+                MemberId = dto.MemberId,
+                TopicId = dto.TopicId,
+                HoursSpent = dto.HoursSpent,
+                Status = dto.Status,
+                CompletedOn = string.Equals(dto.Status, "Completed", StringComparison.OrdinalIgnoreCase) ? DateTime.Today : null,
+                JrReconcile = "Pending",
+                SrReconcile = "Pending",
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            record.ProgressId = (int)db.Insert(record, selectIdentity: true);
+            AfterSave(record, "Progress row created by staff");
+            trans.Commit();
+            return record;
+        }
 
         /// <summary>
         /// Updates trainee hours spent and topic status through the transactional 6-stage BL lifecycle.
         /// </summary>
         /// <remarks>
-        /// Called from: CLProgressController.UpdateStatus()
-        /// Process Logic:
-        /// 1. ValidateBeforePresave(dto)
-        /// 2. Presave(db, progressId, dto) -> loads POCO and resets reconciliation flags
-        /// 3. ValidateBeforeSave(record, callerMemberId, callerRole) -> enforces Trainee ownership
-        /// 4. Save(db, record) -> updates MySQL (triggers trg_progress_completed)
-        /// 5. AfterSave(record, summary) -> logs structured event
+        /// Called from: CLProgressController.UpdateStatus(), CLProgressController.UpdateByStaff()
         /// </remarks>
         /// <param name="progressId">Target progress record ID.</param>
         /// <param name="dto">Hours spent and status payload.</param>
@@ -125,141 +210,195 @@ namespace TrainingTrackerApiCore.BL
         }
 
         /// <summary>
-        /// Records Junior or Senior reconciliation approval/rejection enforcing Completed -&gt; Jr -&gt; Sr order.
+        /// Records Junior tier approval or rejection with remarks (requires Completed status).
         /// </summary>
         /// <remarks>
-        /// Called from: CLProgressController.Reconcile()
-        /// Process Logic:
-        /// 1. ValidateBeforePresave(dto)
-        /// 2. Loads existing Progress record (throws 404 if missing)
-        /// 3. ValidateBeforeSaveReconcile(existing, dto) -> enforces strict stage order (409 on violation)
-        /// 4. Presave(existing, dto, reconcilerMemberId) -> applies tier decision and cascades reset
-        /// 5. Save(db, updated), records reconciliation metric, and logs AfterSave event
+        /// Called from: CLProgressController.ReconcileJunior()
         /// </remarks>
         /// <param name="progressId">Target progress record ID.</param>
-        /// <param name="dto">Reconciliation tier and decision payload.</param>
-        /// <param name="reconcilerMemberId">Authenticated reconciler member ID.</param>
+        /// <param name="dto">Decision and optional remarks DTO.</param>
+        /// <param name="reconcilerMemberId">Authenticated JrReconciler or Admin member ID.</param>
         /// <returns>Updated Progress POCO reloaded from database.</returns>
-        public Progress Reconcile(int progressId, dtoReconcileProgress dto, int reconcilerMemberId)
+        public Progress ReconcileJunior(int progressId, dtoReconcileDecision dto, int reconcilerMemberId)
         {
-            ValidateBeforePresave(dto);
+            _validator.ValidateOrThrow(dto);
 
             using var db = _connHelper.OpenOrmLiteConnection();
             using var trans = db.OpenTransaction();
-            var existing = db.SingleById<Progress>(progressId)
-                ?? throw new KeyNotFoundException($"Progress record ID {progressId} was not found.");
+            var existing = db.Single<Progress>(p => p.ProgressId == progressId && p.IsActive)
+                ?? throw new KeyNotFoundException($"Active Progress record ID {progressId} was not found.");
 
-            ValidateBeforeSaveReconcile(existing, dto);
-            Progress updated = Presave(existing, dto, reconcilerMemberId);
-            Save(db, updated);
-            _metrics.RecordReconciliation(dto.Tier, dto.Decision);
-            AfterSave(updated, $"{dto.Tier} reconciliation marked {dto.Decision}");
+            if (!string.Equals(existing.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Topic must be marked 'Completed' by trainee before Junior reconciliation.");
+
+            existing.JrReconcile = dto.Decision;
+            existing.JrReconcilerId = reconcilerMemberId;
+            existing.JrRemarks = string.IsNullOrWhiteSpace(dto.Remarks) ? null : dto.Remarks.Trim();
+            existing.JrApprovedOn = string.Equals(dto.Decision, "Approved", StringComparison.OrdinalIgnoreCase)
+                ? DateTime.UtcNow
+                : null;
+
+            if (!string.Equals(dto.Decision, "Approved", StringComparison.OrdinalIgnoreCase))
+            {
+                existing.SrReconcile = "Pending";
+                existing.SrReconcilerId = null;
+                existing.SrApprovedOn = null;
+                existing.SrRemarks = null;
+            }
+
+            existing.UpdatedAt = DateTime.UtcNow;
+            Save(db, existing);
+            _metrics.RecordReconciliation("Junior", dto.Decision);
+            AfterSave(existing, $"Junior reconciliation marked {dto.Decision}");
             trans.Commit();
 
-            return db.SingleById<Progress>(updated.ProgressId);
+            return db.SingleById<Progress>(existing.ProgressId);
         }
 
         /// <summary>
-        /// Stage 1 (Progress Update): Validates dtoProgressUpdate DataAnnotations.
+        /// Records Senior tier approval or rejection with remarks (requires Junior Approved).
         /// </summary>
         /// <remarks>
-        /// Called from: BLProgress.UpdateProgressStatus()
+        /// Called from: CLProgressController.ReconcileSenior()
         /// </remarks>
+        /// <param name="progressId">Target progress record ID.</param>
+        /// <param name="dto">Decision and optional remarks DTO.</param>
+        /// <param name="reconcilerMemberId">Authenticated SrReconciler or Admin member ID.</param>
+        /// <returns>Updated Progress POCO reloaded from database.</returns>
+        public Progress ReconcileSenior(int progressId, dtoReconcileDecision dto, int reconcilerMemberId)
+        {
+            _validator.ValidateOrThrow(dto);
+
+            using var db = _connHelper.OpenOrmLiteConnection();
+            using var trans = db.OpenTransaction();
+            var existing = db.Single<Progress>(p => p.ProgressId == progressId && p.IsActive)
+                ?? throw new KeyNotFoundException($"Active Progress record ID {progressId} was not found.");
+
+            if (!string.Equals(existing.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Topic must be marked 'Completed' by trainee before Senior reconciliation.");
+
+            if (!string.Equals(existing.JrReconcile, "Approved", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Senior reconciliation cannot proceed until Junior reconciliation is 'Approved'.");
+
+            existing.SrReconcile = dto.Decision;
+            existing.SrReconcilerId = reconcilerMemberId;
+            existing.SrRemarks = string.IsNullOrWhiteSpace(dto.Remarks) ? null : dto.Remarks.Trim();
+            existing.SrApprovedOn = string.Equals(dto.Decision, "Approved", StringComparison.OrdinalIgnoreCase)
+                ? DateTime.UtcNow
+                : null;
+            existing.UpdatedAt = DateTime.UtcNow;
+
+            Save(db, existing);
+            _metrics.RecordReconciliation("Senior", dto.Decision);
+            AfterSave(existing, $"Senior reconciliation marked {dto.Decision}");
+            trans.Commit();
+
+            return db.SingleById<Progress>(existing.ProgressId);
+        }
+
+        /// <summary>
+        /// Soft-deletes a progress record (Admin/Reconciler).
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLProgressController.Delete()
+        /// </remarks>
+        /// <param name="progressId">Target progress record ID.</param>
+        public void DeleteProgress(int progressId)
+        {
+            using var db = _connHelper.OpenOrmLiteConnection();
+            var record = db.SingleById<Progress>(progressId);
+            if (record == null || !record.IsActive)
+                throw new KeyNotFoundException($"Active Progress record ID {progressId} was not found.");
+
+            record.IsActive = false;
+            record.UpdatedAt = DateTime.UtcNow;
+            db.Update(record);
+            AfterSave(record, "Progress soft-deleted");
+        }
+
+        /// <summary>
+        /// Admin utility ensuring every active Trainee in a batch has Progress rows for all assigned topics.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLProgressController.SyncBatch()
+        /// </remarks>
+        /// <param name="batchId">Target batch ID.</param>
+        /// <returns>Number of newly inserted Progress rows.</returns>
+        public int SyncBatchProgress(int batchId)
+        {
+            using var db = _connHelper.OpenOrmLiteConnection();
+            using var trans = db.OpenTransaction();
+
+            if (!db.Exists<Batch>(b => b.BatchId == batchId && b.IsActive))
+                throw new KeyNotFoundException($"Active Batch ID {batchId} was not found.");
+
+            var traineeRole = db.Single<Role>(r => r.RoleName == "Trainee");
+            if (traineeRole == null) return 0;
+
+            var trainees = db.Select<Member>(m => m.IsActive && m.RoleId == traineeRole.RoleId && m.BatchId == batchId);
+            var moduleIds = db.Select<BatchModule>(bm => bm.BatchId == batchId).Select(bm => bm.ModuleId).ToList();
+            if (trainees.Count == 0 || moduleIds.Count == 0) return 0;
+
+            var topics = db.Select<Topic>(t => t.IsActive && Sql.In(t.ModuleId, moduleIds));
+            int inserted = 0;
+
+            foreach (var trainee in trainees)
+            {
+                foreach (var topic in topics)
+                {
+                    if (!db.Exists<Progress>(p => p.MemberId == trainee.MemberId && p.TopicId == topic.TopicId))
+                    {
+                        db.Insert(new Progress
+                        {
+                            MemberId = trainee.MemberId,
+                            TopicId = topic.TopicId,
+                            HoursSpent = 0.00m,
+                            Status = "Not Started",
+                            JrReconcile = "Pending",
+                            SrReconcile = "Pending",
+                            IsActive = true
+                        });
+                        inserted++;
+                    }
+                }
+            }
+
+            trans.Commit();
+            _logger.LogInformation("Batch {BatchId} sync inserted {InsertedCount} missing Progress row(s).", batchId, inserted);
+            return inserted;
+        }
+
+        /// <summary>
+        /// Stage 1: Validates dtoProgressUpdate DataAnnotations.
+        /// </summary>
         /// <param name="dto">Progress update DTO to validate.</param>
         public void ValidateBeforePresave(dtoProgressUpdate dto) => _validator.ValidateOrThrow(dto);
 
         /// <summary>
-        /// Stage 1 (Reconcile): Validates dtoReconcileProgress DataAnnotations.
+        /// Stage 2: Loads active Progress POCO and applies hours, status, and reconciliation resets.
         /// </summary>
-        /// <remarks>
-        /// Called from: BLProgress.Reconcile()
-        /// </remarks>
-        /// <param name="dto">Reconciliation DTO to validate.</param>
-        public void ValidateBeforePresave(dtoReconcileProgress dto) => _validator.ValidateOrThrow(dto);
-
-        /// <summary>
-        /// Stage 2 (Progress Update): Loads Progress POCO and applies hours, status, and reconciliation resets.
-        /// </summary>
-        /// <remarks>
-        /// Called from: BLProgress.UpdateProgressStatus()
-        /// Process Logic:
-        /// 1. Fetches existing Progress row (404 if missing).
-        /// 2. Updates HoursSpent, Status, and CompletedOn.
-        /// 3. Resets Jr/Sr reconciliation state to Pending on status change.
-        /// </remarks>
-        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="db">Active OrmLite connection.</param>
         /// <param name="progressId">Target progress record ID.</param>
         /// <param name="dto">Validated update payload.</param>
         /// <returns>Modified Progress POCO ready to save.</returns>
         public Progress Presave(IDbConnection db, int progressId, dtoProgressUpdate dto)
         {
-            var record = db.SingleById<Progress>(progressId)
-                ?? throw new KeyNotFoundException($"Progress record ID {progressId} was not found.");
+            var record = db.Single<Progress>(p => p.ProgressId == progressId && p.IsActive)
+                ?? throw new KeyNotFoundException($"Active Progress record ID {progressId} was not found.");
 
             record.HoursSpent = dto.HoursSpent;
             record.Status = dto.Status;
             record.CompletedOn = string.Equals(dto.Status, "Completed", StringComparison.OrdinalIgnoreCase)
                 ? DateTime.Today
                 : null;
-            record.JrReconcile = "Pending";
-            record.JrReconcilerId = null;
-            record.JrApprovedOn = null;
-            record.SrReconcile = "Pending";
-            record.SrReconcilerId = null;
-            record.SrApprovedOn = null;
+            ResetReconciliationFields(record);
             record.UpdatedAt = DateTime.UtcNow;
             return record;
         }
 
         /// <summary>
-        /// Stage 2 (Reconcile): Applies Junior or Senior reconciliation decision and timestamps.
+        /// Stage 3: Enforces that Trainees can only edit their own progress records.
         /// </summary>
-        /// <remarks>
-        /// Called from: BLProgress.Reconcile()
-        /// Process Logic:
-        /// 1. If Junior tier is non-Approved, automatically resets Senior tier to Pending.
-        /// 2. Sets reconciler ID and UTC approval timestamp when Approved.
-        /// </remarks>
-        /// <param name="record">Existing Progress POCO.</param>
-        /// <param name="dto">Validated reconciliation DTO.</param>
-        /// <param name="reconcilerMemberId">Authenticated reconciler ID.</param>
-        /// <returns>Modified Progress POCO ready to save.</returns>
-        public Progress Presave(Progress record, dtoReconcileProgress dto, int reconcilerMemberId)
-        {
-            if (string.Equals(dto.Tier, "Junior", StringComparison.OrdinalIgnoreCase))
-            {
-                record.JrReconcile = dto.Decision;
-                record.JrReconcilerId = reconcilerMemberId;
-                record.JrApprovedOn = string.Equals(dto.Decision, "Approved", StringComparison.OrdinalIgnoreCase)
-                    ? DateTime.UtcNow
-                    : null;
-
-                if (!string.Equals(dto.Decision, "Approved", StringComparison.OrdinalIgnoreCase))
-                {
-                    record.SrReconcile = "Pending";
-                    record.SrReconcilerId = null;
-                    record.SrApprovedOn = null;
-                }
-            }
-            else
-            {
-                record.SrReconcile = dto.Decision;
-                record.SrReconcilerId = reconcilerMemberId;
-                record.SrApprovedOn = string.Equals(dto.Decision, "Approved", StringComparison.OrdinalIgnoreCase)
-                    ? DateTime.UtcNow
-                    : null;
-            }
-
-            record.UpdatedAt = DateTime.UtcNow;
-            return record;
-        }
-
-        /// <summary>
-        /// Stage 3 (Progress Update): Enforces that Trainees can only edit their own progress records.
-        /// </summary>
-        /// <remarks>
-        /// Called from: BLProgress.UpdateProgressStatus()
-        /// </remarks>
         /// <param name="record">Target Progress POCO.</param>
         /// <param name="callerMemberId">Authenticated caller member ID.</param>
         /// <param name="callerRole">Authenticated caller role name.</param>
@@ -272,51 +411,36 @@ namespace TrainingTrackerApiCore.BL
         }
 
         /// <summary>
-        /// Stage 3 (Reconcile): Enforces strict stage order (Completed -&gt; Junior Approved -&gt; Senior).
-        /// </summary>
-        /// <remarks>
-        /// Called from: BLProgress.Reconcile()
-        /// Process Logic:
-        /// 1. Rejects reconciliation when topic Status is not 'Completed'.
-        /// 2. Rejects Senior reconciliation when JrReconcile is not 'Approved'.
-        /// </remarks>
-        /// <param name="existing">Current database Progress POCO.</param>
-        /// <param name="dto">Requested reconciliation payload.</param>
-        public void ValidateBeforeSaveReconcile(Progress existing, dtoReconcileProgress dto)
-        {
-            if (!string.Equals(existing.Status, "Completed", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException("Topic must be marked 'Completed' by trainee before reconciliation.");
-            }
-
-            if (string.Equals(dto.Tier, "Senior", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(existing.JrReconcile, "Approved", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException("Senior reconciliation cannot proceed until Junior reconciliation is 'Approved'.");
-            }
-        }
-
-        /// <summary>
         /// Stage 4: Persists updated Progress record inside the active transaction.
         /// </summary>
-        /// <remarks>
-        /// Called from: BLProgress.UpdateProgressStatus(), BLProgress.Reconcile()
-        /// </remarks>
-        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="db">Active OrmLite connection.</param>
         /// <param name="record">Progress POCO to update.</param>
         public void Save(IDbConnection db, Progress record) => db.Update(record);
 
         /// <summary>
         /// Stage 5: Writes a structured log message summarizing the completed progress mutation.
         /// </summary>
-        /// <remarks>
-        /// Called from: BLProgress.UpdateProgressStatus(), BLProgress.Reconcile()
-        /// </remarks>
         /// <param name="record">Saved Progress POCO.</param>
         /// <param name="actionSummary">Human-readable description of the change.</param>
         public void AfterSave(Progress record, string actionSummary)
         {
             _logger.LogInformation("Progress {ProgressId}: {Summary}", record.ProgressId, actionSummary);
+        }
+
+        /// <summary>
+        /// Resets both Junior and Senior reconciliation fields and remarks back to Pending.
+        /// </summary>
+        /// <param name="record">Target Progress POCO.</param>
+        private static void ResetReconciliationFields(Progress record)
+        {
+            record.JrReconcile = "Pending";
+            record.JrReconcilerId = null;
+            record.JrApprovedOn = null;
+            record.JrRemarks = null;
+            record.SrReconcile = "Pending";
+            record.SrReconcilerId = null;
+            record.SrApprovedOn = null;
+            record.SrRemarks = null;
         }
     }
 }

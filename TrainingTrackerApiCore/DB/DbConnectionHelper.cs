@@ -56,7 +56,7 @@ namespace TrainingTrackerApiCore.DB
         }
 
         /// <summary>
-        /// Opens and returns a native MySqlConnection for custom JOIN/GROUP BY/paged SQL.
+        /// Opens and returns a native MySqlConnection for custom JOIN/GROUP BY SQL queries.
         /// </summary>
         public async Task<MySqlConnection> OpenMySqlConnectionAsync()
         {

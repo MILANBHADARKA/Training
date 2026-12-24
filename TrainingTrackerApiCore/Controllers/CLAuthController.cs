@@ -1,7 +1,8 @@
 // Module Name: CLAuthController.cs
-// Purpose: Thin ASP.NET Core controller for authentication, registration, and member directory.
-// Description: Receives BLAuth via constructor DI, applies Sliding Window rate limiting to Login,
-//              and uses native [AllowAnonymous], [Authorize], and Policy-based RBAC.
+// Purpose: Thin ASP.NET Core controller for authentication and owner self-service profile endpoints.
+// Description: Handles login (Sliding Window rate limited), current profile read, basic profile
+//              update (name/phone only), and password changes. Member creation moved to Admin-only
+//              CLMemberController to prevent anonymous privilege escalation.
 // Author: Milan Bhadarka
 
 using System.Security.Claims;
@@ -9,13 +10,12 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using TrainingTrackerApiCore.BL;
-using TrainingTrackerApiCore.Models;
 using TrainingTrackerApiCore.Models.DTO;
 
 namespace TrainingTrackerApiCore.Controllers
 {
     /// <summary>
-    /// Handles login, registration, current JWT profile, and member listing.
+    /// Handles login and authenticated owner self-service profile operations.
     /// </summary>
     [ApiController]
     [Route("api/auth")]
@@ -26,7 +26,7 @@ namespace TrainingTrackerApiCore.Controllers
         /// <summary>
         /// Initializes CLAuthController with DI-injected BLAuth service.
         /// </summary>
-        /// <param name="blAuth">Authentication and member registration business logic.</param>
+        /// <param name="blAuth">Authentication and profile business logic.</param>
         public CLAuthController(BLAuth blAuth)
         {
             _blAuth = blAuth;
@@ -37,9 +37,6 @@ namespace TrainingTrackerApiCore.Controllers
         /// </summary>
         /// <remarks>
         /// Called from: Client HTTP POST /api/auth/login
-        /// Process Logic:
-        /// 1. Delegates credential verification and JWT signing to BLAuth.Authenticate().
-        /// 2. Returns standardized Response envelope with token and profile metadata.
         /// </remarks>
         /// <param name="dto">User email and password payload.</param>
         /// <returns>HTTP 200 OK with dtoLoginResponse inside Response envelope.</returns>
@@ -53,66 +50,53 @@ namespace TrainingTrackerApiCore.Controllers
         }
 
         /// <summary>
-        /// Registers a new member account and seeds trainee progress rows atomically.
-        /// </summary>
-        /// <remarks>
-        /// Called from: Client HTTP POST /api/auth/register
-        /// Process Logic:
-        /// 1. Calls BLAuth.RegisterMember() inside a DB transaction.
-        /// 2. Returns HTTP 201 Created with masked password in Response envelope.
-        /// </remarks>
-        /// <param name="dto">New member registration payload.</param>
-        /// <returns>HTTP 201 Created with newly registered Member entity.</returns>
-        [HttpPost("register")]
-        [AllowAnonymous]
-        public IActionResult Register([FromBody] dtoRegisterMember dto)
-        {
-            var created = _blAuth.RegisterMember(dto);
-            return StatusCode(StatusCodes.Status201Created, Models.Response.Success(created, $"Member '{created.MemberName}' registered."));
-        }
-
-        /// <summary>
-        /// Resolves active user identity claims from verified JWT token.
+        /// Retrieves the authenticated owner's full non-sensitive profile (including role and batch name).
         /// </summary>
         /// <remarks>
         /// Called from: Client HTTP GET /api/auth/me
-        /// Process Logic:
-        /// 1. Reads NameIdentifier, Name, Email, Role, and batchId claims from HttpContext.User.
         /// </remarks>
-        /// <returns>HTTP 200 OK with active user profile claims.</returns>
+        /// <returns>HTTP 200 OK with dtoMemberProfile.</returns>
         [HttpGet("me")]
         [Authorize]
         public IActionResult GetCurrentUser()
         {
-            var profile = new
-            {
-                MemberId = User.FindFirstValue(ClaimTypes.NameIdentifier),
-                MemberName = User.FindFirstValue(ClaimTypes.Name),
-                Email = User.FindFirstValue(ClaimTypes.Email),
-                RoleName = User.FindFirstValue(ClaimTypes.Role),
-                BatchId = User.FindFirstValue("batchId"),
-                IsAuthenticated = User.Identity?.IsAuthenticated ?? false
-            };
-
-            return Ok(Models.Response.Success(profile, "Active user profile resolved from JWT claims."));
+            int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out int memberId);
+            var profile = _blAuth.GetProfile(memberId);
+            return Ok(Models.Response.Success(profile, "Active user profile loaded."));
         }
 
         /// <summary>
-        /// Lists all active members with masked credentials (Reconciler or Admin policy).
+        /// Allows the authenticated owner to update only basic fields (memberName, phoneNo).
         /// </summary>
         /// <remarks>
-        /// Called from: Client HTTP GET /api/auth/members
-        /// Process Logic:
-        /// 1. Protected by 'ReconcilerOrAdmin' policy.
-        /// 2. Returns active members from BLAuth.GetAllActiveMembers() with masked passwords.
+        /// Called from: Client HTTP PUT /api/auth/me
         /// </remarks>
-        /// <returns>HTTP 200 OK with active Member list.</returns>
-        [HttpGet("members")]
-        [Authorize(Policy = "ReconcilerOrAdmin")]
-        public IActionResult GetMembers()
+        /// <param name="dto">Basic profile update DTO.</param>
+        /// <returns>HTTP 200 OK with updated dtoMemberProfile.</returns>
+        [HttpPut("me")]
+        [Authorize]
+        public IActionResult UpdateMyProfile([FromBody] dtoUpdateMyProfile dto)
         {
-            var members = _blAuth.GetAllActiveMembers();
-            return Ok(Models.Response.Success(members, $"Loaded {members.Count} active member(s)."));
+            int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out int memberId);
+            var updated = _blAuth.UpdateMyProfile(memberId, dto);
+            return Ok(Models.Response.Success(updated, "Your profile has been updated."));
+        }
+
+        /// <summary>
+        /// Allows the authenticated owner to change their password after verifying current password.
+        /// </summary>
+        /// <remarks>
+        /// Called from: Client HTTP PUT /api/auth/me/password
+        /// </remarks>
+        /// <param name="dto">Current and new password DTO.</param>
+        /// <returns>HTTP 200 OK confirming password change.</returns>
+        [HttpPut("me/password")]
+        [Authorize]
+        public IActionResult ChangePassword([FromBody] dtoChangePassword dto)
+        {
+            int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out int memberId);
+            _blAuth.ChangePassword(memberId, dto);
+            return Ok(Models.Response.Success(new { Updated = true }, "Password updated successfully."));
         }
     }
 }

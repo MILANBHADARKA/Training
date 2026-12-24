@@ -1,179 +1,140 @@
 {
   "info": {
-    "_postman_id": "22a1b4c8-9012-4d3e-88aa-core2026demo",
-    "name": "TrainingTracker API Core (.NET 8)",
-    "description": "Postman collection for TrainingTrackerApiCore (.NET 8) covering CL Controllers, Minimal APIs, Rate Limiting, ProblemDetails, and System.Text.Json Polymorphism.\nAuthor: Milan Bhadarka",
+    "name": "TrainingTrackerApiCore (.NET 8 - Full RBAC)",
+    "description": "Complete frontend-ready API collection covering 4 roles (Admin, JrReconciler, SrReconciler, Trainee), dual-tier reconciliation with remarks, CRUD, analytics, trainee views, discussions, and Minimal APIs.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://localhost:5150", "type": "string" },
-    { "key": "jwt_token", "value": "", "type": "string" }
+    { "key": "baseUrl", "value": "http://localhost:5150" },
+    { "key": "token", "value": "" }
   ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+  },
   "item": [
     {
-      "name": "1. Auth (PBKDF2 + JWT + Rate Limited)",
+      "name": "1. Auth & Owner Profile",
       "item": [
         {
-          "name": "Login - Admin (Auto-captures JWT)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.response.to.have.status(200); });",
-                  "var json = pm.response.json();",
-                  "if (json.data && json.data.token) { pm.collectionVariables.set(\"jwt_token\", json.data.token); }"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"email\": \"milan@example.com\",\n  \"password\": \"admin123\"\n}" },
-            "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] }
-          }
+          "name": "Login (Admin)",
+          "event": [{ "listen": "test", "script": { "exec": ["const res = pm.response.json(); if (res.data && res.data.token) { pm.collectionVariables.set('token', res.data.token); }"], "type": "text/javascript" } }],
+          "request": { "auth": { "type": "noauth" }, "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"email\": \"milan@example.com\",\n  \"password\": \"admin123\"\n}" }, "url": "{{baseUrl}}/api/auth/login" }
         },
         {
-          "name": "Login - Trainee",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "var json = pm.response.json();",
-                  "if (json.data && json.data.token) { pm.collectionVariables.set(\"jwt_token\", json.data.token); }"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"email\": \"trainee@example.com\",\n  \"password\": \"pass123\"\n}" },
-            "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] }
-          }
+          "name": "Login (JrReconciler)",
+          "event": [{ "listen": "test", "script": { "exec": ["const res = pm.response.json(); if (res.data && res.data.token) { pm.collectionVariables.set('token', res.data.token); }"], "type": "text/javascript" } }],
+          "request": { "auth": { "type": "noauth" }, "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"email\": \"reconciler@example.com\",\n  \"password\": \"pass123\"\n}" }, "url": "{{baseUrl}}/api/auth/login" }
         },
         {
-          "name": "Get Current User Claims (/me)",
-          "request": {
-            "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{jwt_token}}" }],
-            "url": { "raw": "{{baseUrl}}/api/auth/me", "host": ["{{baseUrl}}"], "path": ["api", "auth", "me"] }
-          }
-        }
+          "name": "Login (SrReconciler)",
+          "event": [{ "listen": "test", "script": { "exec": ["const res = pm.response.json(); if (res.data && res.data.token) { pm.collectionVariables.set('token', res.data.token); }"], "type": "text/javascript" } }],
+          "request": { "auth": { "type": "noauth" }, "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"email\": \"srreconciler@example.com\",\n  \"password\": \"pass123\"\n}" }, "url": "{{baseUrl}}/api/auth/login" }
+        },
+        {
+          "name": "Login (Trainee)",
+          "event": [{ "listen": "test", "script": { "exec": ["const res = pm.response.json(); if (res.data && res.data.token) { pm.collectionVariables.set('token', res.data.token); }"], "type": "text/javascript" } }],
+          "request": { "auth": { "type": "noauth" }, "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"email\": \"trainee@example.com\",\n  \"password\": \"pass123\"\n}" }, "url": "{{baseUrl}}/api/auth/login" }
+        },
+        { "name": "Get My Profile", "request": { "method": "GET", "url": "{{baseUrl}}/api/auth/me" } },
+        { "name": "Update My Basic Profile", "request": { "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"memberName\": \"Aarav Trainee\",\n  \"phoneNo\": \"+91-7777777700\"\n}" }, "url": "{{baseUrl}}/api/auth/me" } },
+        { "name": "Change My Password", "request": { "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"currentPassword\": \"pass123\",\n  \"newPassword\": \"NewPass123!\"\n}" }, "url": "{{baseUrl}}/api/auth/me/password" } }
       ]
     },
     {
-      "name": "2. Minimal APIs, ProblemDetails & JSON Polymorphism",
+      "name": "2. Roles (AdminOnly)",
       "item": [
-        {
-          "name": "Health Check (Minimal API)",
-          "request": {
-            "method": "GET",
-            "url": { "raw": "{{baseUrl}}/api/minimal/health", "host": ["{{baseUrl}}"], "path": ["api", "minimal", "health"] }
-          }
-        },
-        {
-          "name": "Get Module with Topics (Minimal API)",
-          "request": {
-            "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{jwt_token}}" }],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/minimal/modules/1?includeTopics=true",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "minimal", "modules", "1"],
-              "query": [{ "key": "includeTopics", "value": "true" }]
-            }
-          }
-        },
-        {
-          "name": "Get Missing Module (ProblemDetails 404)",
-          "request": {
-            "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{jwt_token}}" }],
-            "url": { "raw": "{{baseUrl}}/api/v1/minimal/modules/999", "host": ["{{baseUrl}}"], "path": ["api", "v1", "minimal", "modules", "999"] }
-          }
-        },
-        {
-          "name": "Create Module via Minimal API (Endpoint Filter Validation)",
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "Authorization", "value": "Bearer {{jwt_token}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": { "mode": "raw", "raw": "{\n  \"moduleName\": \"DevExtreme & OOP JavaScript\",\n  \"description\": \"DataGrid server-side ops, forms, summaries.\"\n}" },
-            "url": { "raw": "{{baseUrl}}/api/v1/minimal/modules", "host": ["{{baseUrl}}"], "path": ["api", "v1", "minimal", "modules"] }
-          }
-        },
-        {
-          "name": "Polymorphic Audit Events (System.Text.Json Source Gen)",
-          "request": {
-            "method": "GET",
-            "url": { "raw": "{{baseUrl}}/api/minimal/audit-events/sample", "host": ["{{baseUrl}}"], "path": ["api", "minimal", "audit-events", "sample"] }
-          }
-        }
+        { "name": "List Roles", "request": { "method": "GET", "url": "{{baseUrl}}/api/roles" } },
+        { "name": "Get Role By Id", "request": { "method": "GET", "url": "{{baseUrl}}/api/roles/1" } },
+        { "name": "Create Custom Role", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"roleName\": \"Observer\"\n}" }, "url": "{{baseUrl}}/api/roles" } },
+        { "name": "Update Custom Role", "request": { "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"roleName\": \"BatchObserver\"\n}" }, "url": "{{baseUrl}}/api/roles/5" } },
+        { "name": "Delete Custom Role", "request": { "method": "DELETE", "url": "{{baseUrl}}/api/roles/5" } }
       ]
     },
     {
-      "name": "3. Controllers (Batches, Progress, Dashboard, Discussions)",
+      "name": "3. Members (AdminOnly)",
       "item": [
-        {
-          "name": "Get Active Batches (v1)",
-          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1/batches", "host": ["{{baseUrl}}"], "path": ["api", "v1", "batches"] } }
-        },
-        {
-          "name": "Get Enriched Batches (v2)",
-          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v2/batches", "host": ["{{baseUrl}}"], "path": ["api", "v2", "batches"] } }
-        },
-        {
-          "name": "Get Paged Progress (DevExtreme)",
-          "request": {
-            "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{jwt_token}}" }],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/progress/paged?page=1&pageSize=10&sortBy=progressId",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "progress", "paged"],
-              "query": [
-                { "key": "page", "value": "1" },
-                { "key": "pageSize", "value": "10" },
-                { "key": "sortBy", "value": "progressId" }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Get 2D Dashboard (Member x Module %)",
-          "request": {
-            "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{jwt_token}}" }],
-            "url": { "raw": "{{baseUrl}}/api/v1/progress/dashboard", "host": ["{{baseUrl}}"], "path": ["api", "v1", "progress", "dashboard"] }
-          }
-        },
-        {
-          "name": "Reconcile Senior Before Junior (409 Conflict)",
-          "request": {
-            "method": "PUT",
-            "header": [
-              { "key": "Authorization", "value": "Bearer {{jwt_token}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": { "mode": "raw", "raw": "{\n  \"tier\": \"Senior\",\n  \"decision\": \"Approved\"\n}" },
-            "url": { "raw": "{{baseUrl}}/api/v1/progress/2/reconcile", "host": ["{{baseUrl}}"], "path": ["api", "v1", "progress", "2", "reconcile"] }
-          }
-        },
-        {
-          "name": "Get Discussion Threads",
-          "request": {
-            "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{jwt_token}}" }],
-            "url": { "raw": "{{baseUrl}}/api/v1/discussions?batchId=1", "host": ["{{baseUrl}}"], "path": ["api", "v1", "discussions"], "query": [{ "key": "batchId", "value": "1" }] }
-          }
-        }
+        { "name": "List Members", "request": { "method": "GET", "url": "{{baseUrl}}/api/members" } },
+        { "name": "Get Member By Id", "request": { "method": "GET", "url": "{{baseUrl}}/api/members/1" } },
+        { "name": "Create Member", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"memberName\": \"New Trainee\",\n  \"email\": \"newtrainee@example.com\",\n  \"password\": \"pass123\",\n  \"roleId\": 4,\n  \"batchId\": 1,\n  \"phoneNo\": \"+91-9000000001\"\n}" }, "url": "{{baseUrl}}/api/members" } },
+        { "name": "Update Member", "request": { "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"memberName\": \"Updated Trainee\",\n  \"email\": \"newtrainee@example.com\",\n  \"roleId\": 4,\n  \"batchId\": 1,\n  \"phoneNo\": \"+91-9000000002\",\n  \"isActive\": true\n}" }, "url": "{{baseUrl}}/api/members/5" } },
+        { "name": "Soft-Delete Member", "request": { "method": "DELETE", "url": "{{baseUrl}}/api/members/5" } }
+      ]
+    },
+    {
+      "name": "4. Batches & BatchModules",
+      "item": [
+        { "name": "Get All Active Batches", "request": { "method": "GET", "url": "{{baseUrl}}/api/batches" } },
+        { "name": "Get My Batch (Trainee)", "request": { "method": "GET", "url": "{{baseUrl}}/api/batches/my-batch" } },
+        { "name": "Get Modules Assigned to Batch", "request": { "method": "GET", "url": "{{baseUrl}}/api/batches/1/modules" } },
+        { "name": "Create Batch (AdminOnly)", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"batchName\": \"2027 Batch-02\",\n  \"startDate\": \"2027-01-01\",\n  \"endDate\": \"2027-03-31\"\n}" }, "url": "{{baseUrl}}/api/batches" } },
+        { "name": "Assign Module to Batch (ReconcilerOrAdmin)", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"batchId\": 1,\n  \"moduleId\": 2\n}" }, "url": "{{baseUrl}}/api/batches/assign-module" } },
+        { "name": "Unassign Module from Batch", "request": { "method": "DELETE", "url": "{{baseUrl}}/api/batches/1/modules/2" } }
+      ]
+    },
+    {
+      "name": "5. Modules & Topics",
+      "item": [
+        { "name": "List Modules (Role-Scoped)", "request": { "method": "GET", "url": "{{baseUrl}}/api/modules" } },
+        { "name": "List Topics (Role-Scoped)", "request": { "method": "GET", "url": "{{baseUrl}}/api/modules/topics" } },
+        { "name": "Create Module (ReconcilerOrAdmin)", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"moduleName\": \"DevExtreme & Basic GUI\",\n  \"description\": \"DataGrid, Forms, Charts, Server-side paging.\"\n}" }, "url": "{{baseUrl}}/api/modules" } },
+        { "name": "Update Module", "request": { "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"moduleName\": \"DevExtreme & Basic GUI\",\n  \"description\": \"Updated description.\"\n}" }, "url": "{{baseUrl}}/api/modules/3" } },
+        { "name": "Create Topic", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"moduleId\": 1,\n  \"topicName\": \"Health Checks & Caching\",\n  \"targetHours\": 3.0\n}" }, "url": "{{baseUrl}}/api/modules/topics" } },
+        { "name": "Update Topic", "request": { "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"moduleId\": 1,\n  \"topicName\": \"Health Checks & HybridCache\",\n  \"targetHours\": 4.0\n}" }, "url": "{{baseUrl}}/api/modules/topics/5" } },
+        { "name": "Delete Topic", "request": { "method": "DELETE", "url": "{{baseUrl}}/api/modules/topics/5" } }
+      ]
+    },
+    {
+      "name": "6. Progress & Dual-Tier Reconcile",
+      "item": [
+        { "name": "Get All Progress", "request": { "method": "GET", "url": "{{baseUrl}}/api/progress" } },
+        { "name": "Get Progress By Id", "request": { "method": "GET", "url": "{{baseUrl}}/api/progress/1" } },
+        { "name": "Update Own Status (Trainee)", "request": { "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"hoursSpent\": 4.5,\n  \"status\": \"Completed\"\n}" }, "url": "{{baseUrl}}/api/progress/3/status" } },
+        { "name": "Junior Reconcile (JrReconcilerOrAdmin)", "request": { "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"decision\": \"Approved\",\n  \"remarks\": \"Verified code demo and viva.\"\n}" }, "url": "{{baseUrl}}/api/progress/2/reconcile/junior" } },
+        { "name": "Senior Reconcile (SrReconcilerOrAdmin)", "request": { "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"decision\": \"Approved\",\n  \"remarks\": \"Solid production-grade grasp.\"\n}" }, "url": "{{baseUrl}}/api/progress/1/reconcile/senior" } },
+        { "name": "Sync Missing Batch Progress (AdminOnly)", "request": { "method": "POST", "url": "{{baseUrl}}/api/progress/sync-batch/1" } }
+      ]
+    },
+    {
+      "name": "7. Reconciler Queues",
+      "item": [
+        { "name": "Junior Pending Queue", "request": { "method": "GET", "url": "{{baseUrl}}/api/reconcile/junior/pending" } },
+        { "name": "Junior Review History", "request": { "method": "GET", "url": "{{baseUrl}}/api/reconcile/junior/history" } },
+        { "name": "Senior Pending Queue", "request": { "method": "GET", "url": "{{baseUrl}}/api/reconcile/senior/pending" } },
+        { "name": "Senior Review History", "request": { "method": "GET", "url": "{{baseUrl}}/api/reconcile/senior/history" } }
+      ]
+    },
+    {
+      "name": "8. Trainee Views",
+      "item": [
+        { "name": "My Dashboard KPIs", "request": { "method": "GET", "url": "{{baseUrl}}/api/trainee/dashboard" } },
+        { "name": "My Syllabus Tree", "request": { "method": "GET", "url": "{{baseUrl}}/api/trainee/my-syllabus" } },
+        { "name": "My Rejections & Feedback", "request": { "method": "GET", "url": "{{baseUrl}}/api/trainee/my-rejections" } }
+      ]
+    },
+    {
+      "name": "9. Analytics (Admin & Reconcilers)",
+      "item": [
+        { "name": "System Overview KPIs", "request": { "method": "GET", "url": "{{baseUrl}}/api/analytics/overview" } },
+        { "name": "Per-Batch Summary", "request": { "method": "GET", "url": "{{baseUrl}}/api/analytics/batch-summary" } },
+        { "name": "Member Report Card", "request": { "method": "GET", "url": "{{baseUrl}}/api/analytics/members/3/report" } }
+      ]
+    },
+    {
+      "name": "10. Discussions",
+      "item": [
+        { "name": "List Threads (Batch-Scoped)", "request": { "method": "GET", "url": "{{baseUrl}}/api/discussions" } },
+        { "name": "Post Question / Reply", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"batchId\": 1,\n  \"topicId\": 1,\n  \"message\": \"When should we prefer IDistributedCache over IMemoryCache?\"\n}" }, "url": "{{baseUrl}}/api/discussions" } },
+        { "name": "Edit Own Message", "request": { "method": "PUT", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"message\": \"Updated question: IMemoryCache vs Redis in multi-server setup?\"\n}" }, "url": "{{baseUrl}}/api/discussions/1" } },
+        { "name": "Soft-Delete Message", "request": { "method": "DELETE", "url": "{{baseUrl}}/api/discussions/1" } }
+      ]
+    },
+    {
+      "name": "11. Minimal APIs",
+      "item": [
+        { "name": "Health Check", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/minimal/health" } },
+        { "name": "Get Module w/ Topics", "request": { "method": "GET", "url": "{{baseUrl}}/api/minimal/modules/1?includeTopics=true" } },
+        { "name": "Polymorphic Audit Events", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/minimal/audit-events/sample" } }
       ]
     }
   ]

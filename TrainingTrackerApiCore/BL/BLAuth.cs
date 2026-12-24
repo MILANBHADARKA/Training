@@ -1,7 +1,8 @@
 // Module Name: BLAuth.cs
-// Purpose: DI-ready business logic for authentication and transactional member registration.
-// Description: Verifies PBKDF2 hashes, generates JWT tokens via JwtHelper, logs structured events,
-//              records login metrics, and executes the 6-stage BL lifecycle for member registration.
+// Purpose: DI-ready business logic for authentication, self-service profile, and Admin member CRUD.
+// Description: Verifies PBKDF2 hashes, generates JWT tokens via JwtHelper, supports owner profile
+//              updates and password changes, resolves roles dynamically by RoleName, and enforces
+//              transactional Trainee progress seeding.
 // Author: Milan Bhadarka
 
 using System.Data;
@@ -15,7 +16,7 @@ using TrainingTrackerApiCore.Models.POCO;
 namespace TrainingTrackerApiCore.BL
 {
     /// <summary>
-    /// Handles authentication, JWT issuance, and member registration lifecycle (Scoped DI).
+    /// Handles authentication, owner profile updates, password changes, and Admin member CRUD (Scoped DI).
     /// </summary>
     public class BLAuth
     {
@@ -29,7 +30,7 @@ namespace TrainingTrackerApiCore.BL
         /// <summary>
         /// Initializes BLAuth with DI-managed database, crypto, JWT, validation, metrics, and logger services.
         /// </summary>
-        /// <param name="connHelper">Connection factory for OrmLite and MySQL access.</param>
+        /// <param name="connHelper">Connection factory for OrmLite access.</param>
         /// <param name="passwordHelper">Salted PBKDF2 hashing and verification helper.</param>
         /// <param name="jwtHelper">JWT Bearer token generator.</param>
         /// <param name="validator">DataAnnotations DTO validator.</param>
@@ -58,8 +59,8 @@ namespace TrainingTrackerApiCore.BL
         /// Called from: CLAuthController.Login()
         /// Process Logic:
         /// 1. Validates dtoLogin via ValidateBeforePresave().
-        /// 2. Looks up active member by normalized email and verifies PBKDF2 password hash.
-        /// 3. Resolves role name, generates signed JWT, records login metric, and logs event.
+        /// 2. Looks up active member by normalized email and verifies PBKDF2 hash.
+        /// 3. Resolves active role name, generates signed JWT, records login metric, and logs event.
         /// </remarks>
         /// <param name="dto">User email and password login payload.</param>
         /// <returns>dtoLoginResponse containing JWT token, expiry, and member metadata.</returns>
@@ -97,21 +98,126 @@ namespace TrainingTrackerApiCore.BL
         }
 
         /// <summary>
-        /// Registers a new member through the transactional 6-stage BL lifecycle.
+        /// Resolves full non-sensitive profile details for a member.
         /// </summary>
         /// <remarks>
-        /// Called from: CLAuthController.Register()
-        /// Process Logic:
-        /// 1. ValidateBeforePresave(dto)
-        /// 2. Presave(dto) -> hashes password and maps Member POCO
-        /// 3. ValidateBeforeSave(db, member) -> checks duplicate email, role, and batch
-        /// 4. Save(db, member) -> inserts Member record
-        /// 5. AfterSave(db, member) -> seeds Progress rows when registering a Trainee
-        /// 6. Masks password before returning Member to caller
+        /// Called from: CLAuthController.GetCurrentUser(), CLMemberController.GetById()
         /// </remarks>
-        /// <param name="dto">New member registration DTO.</param>
-        /// <returns>Created Member entity with masked password.</returns>
-        public Member RegisterMember(dtoRegisterMember dto)
+        /// <param name="memberId">Target member ID.</param>
+        /// <param name="includeInactive">True when Admin views deactivated members.</param>
+        /// <returns>dtoMemberProfile without password hash.</returns>
+        public dtoMemberProfile GetProfile(int memberId, bool includeInactive = false)
+        {
+            using var db = _connHelper.OpenOrmLiteConnection();
+            var member = includeInactive
+                ? db.SingleById<Member>(memberId)
+                : db.Single<Member>(m => m.MemberId == memberId && m.IsActive);
+
+            if (member == null)
+                throw new KeyNotFoundException($"Member ID {memberId} was not found.");
+
+            var role = db.SingleById<Role>(member.RoleId);
+            var batch = member.BatchId.HasValue ? db.SingleById<Batch>(member.BatchId.Value) : null;
+
+            return MapProfile(member, role?.RoleName ?? "Unknown", batch?.BatchName);
+        }
+
+        /// <summary>
+        /// Allows an authenticated owner to update only basic personal fields (name, phone).
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLAuthController.UpdateMyProfile()
+        /// Process Logic:
+        /// 1. Explicitly ignores RoleId, BatchId, Email, and IsActive to prevent privilege escalation.
+        /// </remarks>
+        /// <param name="memberId">Authenticated caller member ID.</param>
+        /// <param name="dto">Basic profile update DTO.</param>
+        /// <returns>Updated dtoMemberProfile.</returns>
+        public dtoMemberProfile UpdateMyProfile(int memberId, dtoUpdateMyProfile dto)
+        {
+            _validator.ValidateOrThrow(dto);
+
+            using (var db = _connHelper.OpenOrmLiteConnection())
+            {
+                var member = db.Single<Member>(m => m.MemberId == memberId && m.IsActive)
+                    ?? throw new KeyNotFoundException($"Active Member ID {memberId} was not found.");
+
+                member.MemberName = dto.MemberName.Trim();
+                member.PhoneNo = string.IsNullOrWhiteSpace(dto.PhoneNo) ? null : dto.PhoneNo.Trim();
+                member.UpdatedAt = DateTime.UtcNow;
+                db.Update(member);
+            }
+
+            return GetProfile(memberId);
+        }
+
+        /// <summary>
+        /// Allows an authenticated owner to change their password after verifying current password.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLAuthController.ChangePassword()
+        /// </remarks>
+        /// <param name="memberId">Authenticated caller member ID.</param>
+        /// <param name="dto">Current and new password DTO.</param>
+        public void ChangePassword(int memberId, dtoChangePassword dto)
+        {
+            _validator.ValidateOrThrow(dto);
+
+            using var db = _connHelper.OpenOrmLiteConnection();
+            var member = db.Single<Member>(m => m.MemberId == memberId && m.IsActive)
+                ?? throw new KeyNotFoundException($"Active Member ID {memberId} was not found.");
+
+            if (!_passwordHelper.VerifyPassword(dto.CurrentPassword, member.Password))
+                throw new AuthenticationException("Current password is incorrect.");
+
+            member.Password = _passwordHelper.HashPassword(dto.NewPassword);
+            member.UpdatedAt = DateTime.UtcNow;
+            db.Update(member);
+            _logger.LogInformation("Member {MemberId} changed their password.", memberId);
+        }
+
+        /// <summary>
+        /// Lists members for Admin management with optional role, batch, and inactive filters.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLMemberController.GetAll()
+        /// </remarks>
+        /// <param name="includeInactive">Include soft-deleted accounts.</param>
+        /// <param name="roleId">Optional role filter.</param>
+        /// <param name="batchId">Optional batch filter.</param>
+        /// <returns>List of dtoMemberProfile records with no passwords exposed.</returns>
+        public List<dtoMemberProfile> GetMembers(bool includeInactive = false, int? roleId = null, int? batchId = null)
+        {
+            using var db = _connHelper.OpenOrmLiteConnection();
+            var members = includeInactive ? db.Select<Member>() : db.Select<Member>(m => m.IsActive);
+            if (roleId.HasValue) members = members.Where(m => m.RoleId == roleId.Value).ToList();
+            if (batchId.HasValue) members = members.Where(m => m.BatchId == batchId.Value).ToList();
+
+            var roles = db.Select<Role>().ToDictionary(r => r.RoleId, r => r.RoleName);
+            var batches = db.Select<Batch>().ToDictionary(b => b.BatchId, b => b.BatchName);
+
+            return members
+                .OrderBy(m => m.MemberId)
+                .Select(m => MapProfile(
+                    m,
+                    roles.TryGetValue(m.RoleId, out var rName) ? rName : "Unknown",
+                    m.BatchId.HasValue && batches.TryGetValue(m.BatchId.Value, out var bName) ? bName : null))
+                .ToList();
+        }
+
+        /// <summary>
+        /// Admin-only member creation through the transactional 6-stage BL lifecycle.
+        /// </summary>
+        /// <remarks>
+        /// Called from: CLMemberController.Create()
+        /// Process Logic:
+        /// 1. ValidateBeforePresave(dto) -> Presave(dto)
+        /// 2. ValidateBeforeSave(db, member) -> checks duplicate email, active role, Trainee batch rule
+        /// 3. Save(db, member) -> AfterSave(db, member) seeds Progress rows for Trainees
+        /// </remarks>
+        /// <param name="dto">New member creation DTO.</param>
+        /// <returns>Created dtoMemberProfile without password hash.</returns>
+        public dtoMemberProfile CreateMember(dtoCreateMember dto)
         {
             ValidateBeforePresave(dto);
             Member member = Presave(dto);
@@ -125,65 +231,70 @@ namespace TrainingTrackerApiCore.BL
                 trans.Commit();
             }
 
-            member.Password = "********";
-            return member;
+            return GetProfile(member.MemberId, includeInactive: true);
         }
 
         /// <summary>
-        /// Lists all active members with masked credentials.
+        /// Admin-only full member update (name, email, role, batch, phone, active status).
         /// </summary>
         /// <remarks>
-        /// Called from: CLAuthController.GetMembers()
+        /// Called from: CLMemberController.Update()
         /// Process Logic:
-        /// 1. Queries active members via OrmLite.
-        /// 2. Replaces stored password hashes with masked placeholder before returning.
+        /// 1. Prevents Admin from deactivating themselves via IsActive = false.
+        /// 2. If a Trainee is assigned/moved to a batch, seeds any missing Progress rows atomically.
         /// </remarks>
-        /// <returns>List of active Member POCOs with masked passwords.</returns>
-        public List<Member> GetAllActiveMembers()
+        /// <param name="memberId">Target member ID.</param>
+        /// <param name="dto">Admin member update payload.</param>
+        /// <param name="callerAdminId">Authenticated Admin ID.</param>
+        /// <returns>Updated dtoMemberProfile.</returns>
+        public dtoMemberProfile UpdateMember(int memberId, dtoUpdateMember dto, int callerAdminId)
         {
-            using var db = _connHelper.OpenOrmLiteConnection();
-            var list = db.Select<Member>(m => m.IsActive);
-            foreach (var m in list) m.Password = "********";
-            return list;
+            _validator.ValidateOrThrow(dto);
+
+            if (memberId == callerAdminId && !dto.IsActive)
+                throw new InvalidOperationException("You cannot deactivate your own Admin account.");
+
+            using (var db = _connHelper.OpenOrmLiteConnection())
+            using (var trans = db.OpenTransaction())
+            {
+                var existing = db.SingleById<Member>(memberId)
+                    ?? throw new KeyNotFoundException($"Member ID {memberId} was not found.");
+
+                existing.MemberName = dto.MemberName.Trim();
+                existing.Email = dto.Email.Trim().ToLowerInvariant();
+                existing.RoleId = dto.RoleId;
+                existing.BatchId = dto.BatchId;
+                existing.PhoneNo = string.IsNullOrWhiteSpace(dto.PhoneNo) ? null : dto.PhoneNo.Trim();
+                existing.IsActive = dto.IsActive;
+                existing.UpdatedAt = DateTime.UtcNow;
+
+                ValidateBeforeSave(db, existing);
+                db.Update(existing);
+                AfterSave(db, existing);
+                trans.Commit();
+            }
+
+            return GetProfile(memberId, includeInactive: true);
         }
 
         /// <summary>
         /// Stage 1 (Login): Validates login DTO DataAnnotations.
         /// </summary>
-        /// <remarks>
-        /// Called from: BLAuth.Authenticate()
-        /// </remarks>
-        /// <param name="dto">Login payload to validate.</param>
+        /// <param name="dto">Login DTO.</param>
         public void ValidateBeforePresave(dtoLogin dto) => _validator.ValidateOrThrow(dto);
 
         /// <summary>
-        /// Stage 1 (Register): Validates registration DTO rules and Trainee BatchId requirement.
+        /// Stage 1 (Create Member): Validates dtoCreateMember DataAnnotations.
         /// </summary>
-        /// <remarks>
-        /// Called from: BLAuth.RegisterMember()
-        /// Process Logic:
-        /// 1. Runs DataAnnotations validation.
-        /// 2. Ensures RoleId 3 (Trainee) provides a valid BatchId.
-        /// </remarks>
-        /// <param name="dto">Registration DTO to validate.</param>
-        public void ValidateBeforePresave(dtoRegisterMember dto)
-        {
-            _validator.ValidateOrThrow(dto);
-            if (dto.RoleId == 3 && !dto.BatchId.HasValue)
-            {
-                throw new ArgumentException("A Trainee account (RoleId = 3) must specify a BatchId.");
-            }
-        }
+        /// <param name="dto">Create member DTO.</param>
+        public void ValidateBeforePresave(dtoCreateMember dto) => _validator.ValidateOrThrow(dto);
 
         /// <summary>
-        /// Stage 2 (Register): Maps dtoRegisterMember into a Member POCO with hashed password.
+        /// Stage 2 (Create Member): Maps dtoCreateMember into a Member POCO with hashed password.
         /// </summary>
-        /// <remarks>
-        /// Called from: BLAuth.RegisterMember()
-        /// </remarks>
-        /// <param name="dto">Validated registration payload.</param>
-        /// <returns>New Member entity ready for persistence.</returns>
-        public Member Presave(dtoRegisterMember dto)
+        /// <param name="dto">Validated create DTO.</param>
+        /// <returns>New Member POCO.</returns>
+        public Member Presave(dtoCreateMember dto)
         {
             return new Member
             {
@@ -200,63 +311,50 @@ namespace TrainingTrackerApiCore.BL
         }
 
         /// <summary>
-        /// Stage 3 (Register): Verifies email uniqueness, role existence, and active batch assignment.
+        /// Stage 3 (Member): Validates email uniqueness, active role existence, and Trainee BatchId rule.
         /// </summary>
-        /// <remarks>
-        /// Called from: BLAuth.RegisterMember()
-        /// Process Logic:
-        /// 1. Rejects duplicate email addresses with InvalidOperationException (409).
-        /// 2. Confirms RoleId and optional BatchId exist and are active.
-        /// </remarks>
-        /// <param name="db">Active OrmLite transactional connection.</param>
+        /// <param name="db">Active OrmLite connection.</param>
         /// <param name="member">Prepared Member POCO.</param>
         public void ValidateBeforeSave(IDbConnection db, Member member)
         {
-            if (db.Exists<Member>(m => m.Email == member.Email))
-            {
+            if (db.Exists<Member>(m => m.Email == member.Email && m.MemberId != member.MemberId))
                 throw new InvalidOperationException($"Email '{member.Email}' is already registered.");
-            }
 
-            if (!db.Exists<Role>(r => r.RoleId == member.RoleId))
-            {
-                throw new KeyNotFoundException($"RoleId {member.RoleId} does not exist.");
-            }
+            var role = db.Single<Role>(r => r.RoleId == member.RoleId && r.IsActive)
+                ?? throw new KeyNotFoundException($"Active RoleId {member.RoleId} does not exist.");
+
+            if (string.Equals(role.RoleName, "Trainee", StringComparison.OrdinalIgnoreCase) && !member.BatchId.HasValue)
+                throw new ArgumentException("A Trainee account must specify a BatchId.");
 
             if (member.BatchId.HasValue && !db.Exists<Batch>(b => b.BatchId == member.BatchId.Value && b.IsActive))
-            {
                 throw new KeyNotFoundException($"Active Batch ID {member.BatchId.Value} was not found.");
-            }
         }
 
         /// <summary>
-        /// Stage 4 (Register): Inserts Member record and captures auto-generated MemberId.
+        /// Stage 4 (Create Member): Inserts Member record and captures generated MemberId.
         /// </summary>
-        /// <remarks>
-        /// Called from: BLAuth.RegisterMember()
-        /// </remarks>
-        /// <param name="db">Active OrmLite transactional connection.</param>
-        /// <param name="member">Member entity to insert.</param>
+        /// <param name="db">Active OrmLite connection.</param>
+        /// <param name="member">Member POCO to insert.</param>
         public void Save(IDbConnection db, Member member)
         {
-            long id = db.Insert(member, selectIdentity: true);
-            member.MemberId = (int)id;
+            member.MemberId = (int)db.Insert(member, selectIdentity: true);
         }
 
         /// <summary>
-        /// Stage 5 (Register): Seeds initial 'Not Started' Progress rows for newly registered Trainees.
+        /// Stage 5 (Member): Seeds missing 'Not Started' Progress rows when member role is Trainee.
         /// </summary>
         /// <remarks>
-        /// Called from: BLAuth.RegisterMember()
+        /// Called from: BLAuth.CreateMember(), BLAuth.UpdateMember()
         /// Process Logic:
-        /// 1. Skips non-Trainee accounts or members without a BatchId.
-        /// 2. Loads modules assigned to the batch via batch_modules.
-        /// 3. Inserts default Progress rows for every active topic in those modules.
+        /// 1. Looks up role name dynamically (no hardcoded RoleId!).
+        /// 2. Inserts missing Progress rows for every active topic mapped to the Trainee's batch.
         /// </remarks>
-        /// <param name="db">Active OrmLite transactional connection.</param>
-        /// <param name="member">Newly inserted Member POCO.</param>
+        /// <param name="db">Active OrmLite connection.</param>
+        /// <param name="member">Saved Member POCO.</param>
         public void AfterSave(IDbConnection db, Member member)
         {
-            if (member.RoleId != 3 || !member.BatchId.HasValue)
+            var role = db.SingleById<Role>(member.RoleId);
+            if (role == null || !string.Equals(role.RoleName, "Trainee", StringComparison.OrdinalIgnoreCase) || !member.BatchId.HasValue)
             {
                 return;
             }
@@ -264,48 +362,78 @@ namespace TrainingTrackerApiCore.BL
             var moduleIds = db.Select<BatchModule>(bm => bm.BatchId == member.BatchId.Value)
                               .Select(bm => bm.ModuleId)
                               .ToList();
-
             if (moduleIds.Count == 0) return;
 
             var topics = db.Select<Topic>(t => t.IsActive && Sql.In(t.ModuleId, moduleIds));
+            int seeded = 0;
             foreach (var topic in topics)
             {
-                db.Insert(new Progress
+                if (!db.Exists<Progress>(p => p.MemberId == member.MemberId && p.TopicId == topic.TopicId))
                 {
-                    MemberId = member.MemberId,
-                    TopicId = topic.TopicId,
-                    HoursSpent = 0.00m,
-                    Status = "Not Started",
-                    JrReconcile = "Pending",
-                    SrReconcile = "Pending"
-                });
+                    db.Insert(new Progress
+                    {
+                        MemberId = member.MemberId,
+                        TopicId = topic.TopicId,
+                        HoursSpent = 0.00m,
+                        Status = "Not Started",
+                        JrReconcile = "Pending",
+                        SrReconcile = "Pending",
+                        IsActive = true
+                    });
+                    seeded++;
+                }
             }
 
-            _logger.LogInformation("Seeded {TopicCount} Progress rows for new Trainee {MemberId}", topics.Count, member.MemberId);
+            if (seeded > 0)
+            {
+                _logger.LogInformation("Seeded {TopicCount} Progress rows for Trainee {MemberId}", seeded, member.MemberId);
+            }
         }
 
         /// <summary>
-        /// Stage 6 (Soft Delete): Deactivates an active member without breaking historical records.
+        /// Stage 6 (Soft Delete): Deactivates an active member (blocking Admin self-delete).
         /// </summary>
         /// <remarks>
-        /// Called from: Future admin member-management endpoints.
-        /// Process Logic:
-        /// 1. Verifies member exists and is active.
-        /// 2. Sets IsActive = false and persists update.
+        /// Called from: CLMemberController.Delete()
         /// </remarks>
         /// <param name="memberId">Target member ID.</param>
-        public void Delete(int memberId)
+        /// <param name="callerAdminId">Authenticated Admin ID.</param>
+        public void Delete(int memberId, int callerAdminId)
         {
+            if (memberId == callerAdminId)
+                throw new InvalidOperationException("You cannot delete your own Admin account.");
+
             using var db = _connHelper.OpenOrmLiteConnection();
             var member = db.SingleById<Member>(memberId);
             if (member == null || !member.IsActive)
-            {
                 throw new KeyNotFoundException($"Active Member ID {memberId} was not found.");
-            }
 
             member.IsActive = false;
             member.UpdatedAt = DateTime.UtcNow;
             db.Update(member);
+        }
+
+        /// <summary>
+        /// Projects a Member POCO into a password-free dtoMemberProfile.
+        /// </summary>
+        /// <param name="member">Member entity.</param>
+        /// <param name="roleName">Resolved role name.</param>
+        /// <param name="batchName">Optional resolved batch name.</param>
+        /// <returns>dtoMemberProfile contract.</returns>
+        private static dtoMemberProfile MapProfile(Member member, string roleName, string? batchName)
+        {
+            return new dtoMemberProfile
+            {
+                MemberId = member.MemberId,
+                MemberName = member.MemberName,
+                Email = member.Email,
+                RoleId = member.RoleId,
+                RoleName = roleName,
+                BatchId = member.BatchId,
+                BatchName = batchName,
+                PhoneNo = member.PhoneNo,
+                IsActive = member.IsActive
+            };
         }
     }
 }
