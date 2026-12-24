@@ -1,10 +1,12 @@
 // Module Name: CLBatchController.cs
 // Purpose: Request/Response Version 1.0 controller for training batches and curriculum assignment.
-// Description: Exposes cached GET, DevExtreme server-side paged GET, Admin-protected CRUD,
-//              and batch-module assignment endpoints returning standardized Response envelopes.
+// Description: Exposes Admin-only batch CRUD, JrReconciler/SrReconciler/Admin batch reads and
+//              module assign/unassign, and authenticated my-batch lookup (paged API removed).
 // Author: Milan Bhadarka
 
+using System;
 using System.Net;
+using System.Security.Claims;
 using System.Web.Http;
 using Microsoft.Web.Http;
 using TrainingTrackerApiFramework.BL;
@@ -24,18 +26,11 @@ namespace TrainingTrackerApiFramework.Controllers
         private readonly BLBatch _blBatch = new BLBatch();
 
         /// <summary>
-        /// Lists all active batches with HTTP Cache-Control + MD5 ETag + MemoryCache.
+        /// Lists all active batches (JrReconciler/SrReconciler/Admin, HTTP Cache-Control + MemoryCache).
         /// </summary>
-        /// <remarks>
-        /// Called from: Batch Selector Dropdown, Swagger, Postman
-        /// Process Logic:
-        /// 1. Calls BLBatch.GetAllActive() backed by MemoryCache.
-        /// 2. Emits Cache-Control and ETag headers via HttpCache attribute.
-        /// </remarks>
-        /// <returns>Standardized Response containing active batches.</returns>
         [System.Web.Http.HttpGet]
         [System.Web.Http.Route("")]
-        [RoleAuthorize]
+        [RoleAuthorize(Roles = "JrReconciler,SrReconciler,Admin")]
         [HttpCache(DurationSeconds = 60, IsPublic = true)]
         public IHttpActionResult GetAll()
         {
@@ -44,41 +39,25 @@ namespace TrainingTrackerApiFramework.Controllers
         }
 
         /// <summary>
-        /// Retrieves a server-side filtered, sorted, and paginated batch slice for DevExtreme DataGrid.
+        /// Retrieves the authenticated caller's own assigned batch (Trainee friendly).
         /// </summary>
-        /// <remarks>
-        /// Called from: DevExtreme DataGrid CustomStore
-        /// Process Logic:
-        /// 1. Accepts page, pageSize, search, sortBy, and sortDesc query parameters.
-        /// 2. Delegates parameterized MySQL LIMIT/OFFSET query to BLBatch.GetPagedBatches().
-        /// </remarks>
-        /// <param name="page">1-based page number.</param>
-        /// <param name="pageSize">Records per page.</param>
-        /// <param name="search">Optional search filter on batch_name.</param>
-        /// <param name="sortBy">Sort column key (batchId, batchName, startDate, endDate).</param>
-        /// <param name="sortDesc">Sort descending flag.</param>
-        /// <returns>Standardized Response containing dtoPagedResult of Batch.</returns>
         [System.Web.Http.HttpGet]
-        [System.Web.Http.Route("paged")]
+        [System.Web.Http.Route("my-batch")]
         [RoleAuthorize]
-        public IHttpActionResult GetPaged(
-            int page = 1,
-            int pageSize = 10,
-            string? search = null,
-            string? sortBy = "batchId",
-            bool sortDesc = false)
+        public IHttpActionResult GetMyBatch()
         {
-            var result = _blBatch.GetPagedBatches(page, pageSize, search, sortBy, sortDesc);
-            return Ok(Response.Success(result, "Paged batches retrieved successfully."));
+            var identity = User.Identity as ClaimsIdentity;
+            int.TryParse(identity?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out int memberId);
+            var batch = _blBatch.GetMyBatch(memberId);
+            return Ok(Response.Success(batch, batch == null ? "No batch is assigned to your account." : "Assigned batch loaded."));
         }
 
         /// <summary>
-        /// Retrieves a single active batch by primary key ID.
+        /// Retrieves a single active batch by primary key ID (JrReconciler/SrReconciler/Admin).
         /// </summary>
-        /// <param name="id">Batch primary key ID.</param>
-        /// <returns>Response containing Batch entity.</returns>
         [System.Web.Http.HttpGet]
         [System.Web.Http.Route("{id:int}")]
+        [RoleAuthorize(Roles = "JrReconciler,SrReconciler,Admin")]
         public IHttpActionResult GetById(int id)
         {
             var batch = _blBatch.GetById(id);
@@ -86,19 +65,37 @@ namespace TrainingTrackerApiFramework.Controllers
         }
 
         /// <summary>
+        /// Lists active modules assigned to a batch (Trainees restricted strictly to their own batch).
+        /// </summary>
+        [System.Web.Http.HttpGet]
+        [System.Web.Http.Route("{id:int}/modules")]
+        [RoleAuthorize]
+        public IHttpActionResult GetBatchModules(int id)
+        {
+            var identity = User.Identity as ClaimsIdentity;
+            string role = identity?.FindFirst(ClaimTypes.Role)?.Value ?? "Trainee";
+            if (string.Equals(role, "Trainee", StringComparison.OrdinalIgnoreCase))
+            {
+                int.TryParse(identity?.FindFirst("batchId")?.Value, out int ownBatchId);
+                if (ownBatchId != id)
+                {
+                    throw new UnauthorizedAccessException("Trainees can only view modules assigned to their own batch.");
+                }
+            }
+
+            var modules = _blBatch.GetBatchModules(id);
+            return Ok(Response.Success(modules, $"Loaded {modules.Count} assigned module(s) for Batch #{id}."));
+        }
+
+        /// <summary>
         /// Creates a new training batch. Restricted to Admin role.
         /// </summary>
-        /// <param name="dto">Batch creation payload.</param>
-        /// <returns>HTTP 201 Response containing created Batch.</returns>
         [System.Web.Http.HttpPost]
         [System.Web.Http.Route("")]
         [RoleAuthorize(Roles = "Admin")]
         public IHttpActionResult CreateBatch([FromBody] dtoBatch dto)
         {
-            if (dto != null)
-            {
-                dto.BatchId = 0;
-            }
+            if (dto != null) dto.BatchId = 0;
             var created = _blBatch.SaveBatch(dto!);
             return Content(HttpStatusCode.Created, Response.Success(created, $"Batch '{created.BatchName}' created."));
         }
@@ -106,31 +103,22 @@ namespace TrainingTrackerApiFramework.Controllers
         /// <summary>
         /// Updates an existing training batch. Restricted to Admin role.
         /// </summary>
-        /// <param name="id">Batch ID to update.</param>
-        /// <param name="dto">Updated batch properties.</param>
-        /// <returns>Response containing updated Batch.</returns>
         [System.Web.Http.HttpPut]
         [System.Web.Http.Route("{id:int}")]
         [RoleAuthorize(Roles = "Admin")]
         public IHttpActionResult UpdateBatch(int id, [FromBody] dtoBatch dto)
         {
-            if (dto != null)
-            {
-                dto.BatchId = id;
-            }
+            if (dto != null) dto.BatchId = id;
             var updated = _blBatch.SaveBatch(dto!);
             return Ok(Response.Success(updated, $"Batch #{id} updated successfully."));
         }
 
         /// <summary>
-        /// Assigns a syllabus module to a batch and transactionally seeds trainee progress rows.
-        /// Restricted to Admin role.
+        /// Assigns a syllabus module to a batch and seeds trainee progress rows (JrReconciler/SrReconciler/Admin).
         /// </summary>
-        /// <param name="dto">Batch-module assignment payload.</param>
-        /// <returns>HTTP 201 Response confirming assignment.</returns>
         [System.Web.Http.HttpPost]
         [System.Web.Http.Route("assign-module")]
-        [RoleAuthorize(Roles = "Admin")]
+        [RoleAuthorize(Roles = "JrReconciler,SrReconciler,Admin")]
         public IHttpActionResult AssignModule([FromBody] dtoAssignBatchModule dto)
         {
             var mapping = _blBatch.AssignModule(dto);
@@ -138,10 +126,21 @@ namespace TrainingTrackerApiFramework.Controllers
         }
 
         /// <summary>
+        /// Unassigns a module from a batch if no approved history exists (JrReconciler/SrReconciler/Admin).
+        /// </summary>
+        [System.Web.Http.HttpDelete]
+        [System.Web.Http.Route("{id:int}/modules/{moduleId:int}")]
+        [RoleAuthorize(Roles = "JrReconciler,SrReconciler,Admin")]
+        public IHttpActionResult UnassignModule(int id, int moduleId)
+        {
+            _blBatch.UnassignModule(id, moduleId);
+            return Ok(Response.Success(new { BatchId = id, ModuleId = moduleId, Unassigned = true },
+                $"Module #{moduleId} unassigned from Batch #{id}."));
+        }
+
+        /// <summary>
         /// Soft-deletes (deactivates) a batch. Restricted to Admin role.
         /// </summary>
-        /// <param name="id">Target batch ID.</param>
-        /// <returns>Response confirming soft-delete.</returns>
         [System.Web.Http.HttpDelete]
         [System.Web.Http.Route("{id:int}")]
         [RoleAuthorize(Roles = "Admin")]

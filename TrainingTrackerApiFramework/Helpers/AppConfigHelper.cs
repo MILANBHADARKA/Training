@@ -66,7 +66,7 @@ namespace TrainingTrackerApiFramework.Helpers
         /// Reads the target demo database name from appSettings.
         /// </summary>
         /// <remarks>
-        /// Called from: DbSchemaInitializer, CLDiagnosticsController
+        /// Called from: DbSchemaInitializer
         /// Process Logic:
         /// 1. Reads TargetDatabase key or defaults to 'training_tracker_api_demo'.
         /// </remarks>

@@ -34,7 +34,7 @@ namespace TrainingTrackerApiFramework.DB
         }
 
         /// <summary>
-        /// Opens and returns a native MySqlConnection for custom JOIN/GROUP BY/paged SQL queries.
+        /// Opens and returns a native MySqlConnection for custom JOIN/GROUP BY SQL queries.
         /// </summary>
         /// <remarks>
         /// Called from: DbBatch, DbProgress, DbDiscussion, DbSchemaInitializer

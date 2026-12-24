@@ -1,7 +1,8 @@
 // Module Name: DbSchemaInitializer.cs
-// Purpose: Creates isolated 'training_tracker_api_demo' MySQL schema and seeds baseline data.
-// Description: Bootstraps normalized tables, batch_modules, foreign keys, CHECK constraints,
-//              trigger trg_progress_completed, view vw_memberprogressdashboard, and PBKDF2 users.
+// Purpose: Creates and migrates isolated 'training_tracker_api_demo' MySQL schema and seed data.
+// Description: Bootstraps normalized tables with 4 roles (Admin, JrReconciler, SrReconciler, Trainee),
+//              roles.is_active, progress remarks and is_active, CHECK constraints, trigger
+//              trg_progress_completed, view vw_memberprogressdashboard, and PBKDF2 seed accounts.
 // Author: Milan Bhadarka
 
 using System;
@@ -13,19 +14,20 @@ using TrainingTrackerApiFramework.Models.POCO;
 namespace TrainingTrackerApiFramework.DB
 {
     /// <summary>
-    /// Bootstraps the isolated API database schema and initial sample data on server start.
+    /// Bootstraps and migrates the isolated API database schema and initial sample data on server start.
     /// </summary>
     public static class DbSchemaInitializer
     {
         /// <summary>
-        /// Ensures target database, constraints, triggers, views, and baseline rows exist.
+        /// Ensures target database, new columns, constraints, triggers, views, and baseline rows exist.
         /// </summary>
         /// <remarks>
         /// Called from: Startup.Configuration()
         /// Process Logic:
-        /// 1. Creates database if not exists at MySQL server level.
-        /// 2. Executes DDL statements for all 8 normalized tables, triggers, and dashboard view.
-        /// 3. Seeds Roles, Batches, Modules, BatchModules, Topics, PBKDF2 Members, Progress, and Discussions if empty.
+        /// 1. Creates isolated target database if missing.
+        /// 2. Creates normalized tables and runs idempotent ALTER TABLE column migrations.
+        /// 3. Recreates trg_progress_completed trigger and vw_memberprogressdashboard view.
+        /// 4. Migrates legacy Reconciler role to JrReconciler and ensures all 4 roles and seed accounts exist.
         /// </remarks>
         public static void Initialize()
         {
@@ -47,7 +49,8 @@ namespace TrainingTrackerApiFramework.DB
                 ExecuteDdl(conn, @"
 CREATE TABLE IF NOT EXISTS roles (
     role_id INT AUTO_INCREMENT PRIMARY KEY,
-    role_name VARCHAR(50) NOT NULL UNIQUE
+    role_name VARCHAR(50) NOT NULL UNIQUE,
+    is_active TINYINT(1) NOT NULL DEFAULT 1
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
 
                 ExecuteDdl(conn, @"
@@ -125,8 +128,11 @@ CREATE TABLE IF NOT EXISTS progress (
     sr_reconcile ENUM('Pending','Approved','Rejected') NOT NULL DEFAULT 'Pending',
     jr_reconciler_id INT DEFAULT NULL,
     jr_approved_on TIMESTAMP NULL DEFAULT NULL,
+    jr_remarks VARCHAR(500) DEFAULT NULL,
     sr_reconciler_id INT DEFAULT NULL,
     sr_approved_on TIMESTAMP NULL DEFAULT NULL,
+    sr_remarks VARCHAR(500) DEFAULT NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uq_progress_member_topic (member_id, topic_id),
@@ -156,6 +162,12 @@ CREATE TABLE IF NOT EXISTS discussions (
     CONSTRAINT fk_discussion_parent FOREIGN KEY (parent_id) REFERENCES discussions(discussion_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
 
+                // Idempotent column migrations for existing training_tracker_api_demo databases
+                EnsureColumn(conn, dbName, "roles", "is_active", "TINYINT(1) NOT NULL DEFAULT 1");
+                EnsureColumn(conn, dbName, "progress", "jr_remarks", "VARCHAR(500) DEFAULT NULL AFTER jr_approved_on");
+                EnsureColumn(conn, dbName, "progress", "sr_remarks", "VARCHAR(500) DEFAULT NULL AFTER sr_approved_on");
+                EnsureColumn(conn, dbName, "progress", "is_active", "TINYINT(1) NOT NULL DEFAULT 1 AFTER sr_remarks");
+
                 ExecuteDdl(conn, "DROP TRIGGER IF EXISTS trg_progress_completed;");
                 ExecuteDdl(conn, @"
 CREATE TRIGGER trg_progress_completed
@@ -169,9 +181,11 @@ BEGIN
         SET NEW.jr_reconcile = 'Pending';
         SET NEW.jr_reconciler_id = NULL;
         SET NEW.jr_approved_on = NULL;
+        SET NEW.jr_remarks = NULL;
         SET NEW.sr_reconcile = 'Pending';
         SET NEW.sr_reconciler_id = NULL;
         SET NEW.sr_approved_on = NULL;
+        SET NEW.sr_remarks = NULL;
     END IF;
 
     IF NEW.jr_reconcile = 'Approved' AND OLD.jr_reconcile <> 'Approved' THEN
@@ -181,12 +195,21 @@ BEGIN
         SET NEW.sr_reconcile = 'Pending';
         SET NEW.sr_reconciler_id = NULL;
         SET NEW.sr_approved_on = NULL;
+        SET NEW.sr_remarks = NULL;
+    END IF;
+
+    IF NEW.jr_reconcile = 'Pending' THEN
+        SET NEW.jr_remarks = NULL;
     END IF;
 
     IF NEW.sr_reconcile = 'Approved' AND OLD.sr_reconcile <> 'Approved' THEN
         SET NEW.sr_approved_on = CURRENT_TIMESTAMP();
     ELSEIF NEW.sr_reconcile <> 'Approved' THEN
         SET NEW.sr_approved_on = NULL;
+    END IF;
+
+    IF NEW.sr_reconcile = 'Pending' THEN
+        SET NEW.sr_remarks = NULL;
     END IF;
 END;");
 
@@ -202,7 +225,9 @@ SELECT
     p.hours_spent,
     t.target_hours,
     p.jr_reconcile,
-    p.sr_reconcile
+    p.jr_remarks,
+    p.sr_reconcile,
+    p.sr_remarks
 FROM progress p
 JOIN members m ON p.member_id = m.member_id
 LEFT JOIN batches b ON m.batch_id = b.batch_id
@@ -210,10 +235,39 @@ JOIN topics t ON p.topic_id = t.topic_id
 JOIN modules mo ON t.module_id = mo.module_id
 WHERE m.is_active = 1
   AND mo.is_active = 1
-  AND t.is_active = 1;");
+  AND t.is_active = 1
+  AND p.is_active = 1;");
             }
 
-            SeedInitialData();
+            SeedOrMigrateData();
+        }
+
+        /// <summary>
+        /// Checks information_schema.COLUMNS and adds a missing column idempotently.
+        /// </summary>
+        private static void EnsureColumn(
+            MySqlConnection conn,
+            string dbName,
+            string tableName,
+            string columnName,
+            string columnDefinition)
+        {
+            using (var checkCmd = conn.CreateCommand())
+            {
+                checkCmd.CommandText = @"
+SELECT COUNT(*)
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = @DbName AND TABLE_NAME = @TableName AND COLUMN_NAME = @ColumnName;";
+                checkCmd.Parameters.AddWithValue("@DbName", dbName);
+                checkCmd.Parameters.AddWithValue("@TableName", tableName);
+                checkCmd.Parameters.AddWithValue("@ColumnName", columnName);
+
+                long count = Convert.ToInt64(checkCmd.ExecuteScalar());
+                if (count == 0)
+                {
+                    ExecuteDdl(conn, $"ALTER TABLE `{tableName}` ADD COLUMN `{columnName}` {columnDefinition};");
+                }
+            }
         }
 
         /// <summary>
@@ -229,18 +283,32 @@ WHERE m.is_active = 1
         }
 
         /// <summary>
-        /// Seeds baseline data once when tables are empty.
+        /// Migrates legacy Reconciler role to JrReconciler and seeds 4 roles and baseline data idempotently.
         /// </summary>
-        private static void SeedInitialData()
+        private static void SeedOrMigrateData()
         {
             using (var db = DbConnectionHelper.OpenOrmLiteConnection())
             {
-                if (db.Count<Role>() == 0)
+                var legacyReconciler = db.Single<Role>(r => r.RoleName == "Reconciler");
+                if (legacyReconciler != null && !db.Exists<Role>(r => r.RoleName == "JrReconciler"))
                 {
-                    db.Insert(new Role { RoleId = 1, RoleName = "Admin" });
-                    db.Insert(new Role { RoleId = 2, RoleName = "Reconciler" });
-                    db.Insert(new Role { RoleId = 3, RoleName = "Trainee" });
+                    legacyReconciler.RoleName = "JrReconciler";
+                    legacyReconciler.IsActive = true;
+                    db.Update(legacyReconciler);
                 }
+
+                foreach (string requiredRole in new[] { "Admin", "JrReconciler", "SrReconciler", "Trainee" })
+                {
+                    if (!db.Exists<Role>(r => r.RoleName == requiredRole))
+                    {
+                        db.Insert(new Role { RoleName = requiredRole, IsActive = true });
+                    }
+                }
+
+                int adminRoleId = db.Single<Role>(r => r.RoleName == "Admin").RoleId;
+                int jrRoleId = db.Single<Role>(r => r.RoleName == "JrReconciler").RoleId;
+                int srRoleId = db.Single<Role>(r => r.RoleName == "SrReconciler").RoleId;
+                int traineeRoleId = db.Single<Role>(r => r.RoleName == "Trainee").RoleId;
 
                 if (db.Count<Batch>() == 0)
                 {
@@ -287,98 +355,126 @@ WHERE m.is_active = 1
                     db.Insert(new Topic { TopicId = 4, ModuleId = 2, TopicName = "HTTP Caching, Versioning & Swagger", TargetHours = 4.00m, IsActive = true });
                 }
 
-                if (db.Count<Member>() == 0)
+                if (!db.Exists<Member>(m => m.Email == "milan@example.com"))
                 {
                     db.Insert(new Member
                     {
                         MemberName = "Milan Bhadarka (Admin)",
                         Email = "milan@example.com",
                         Password = PasswordHelper.HashPassword("admin123"),
-                        RoleId = 1,
+                        RoleId = adminRoleId,
                         BatchId = null,
                         PhoneNo = "+91-9999999999",
                         IsActive = true
                     });
+                }
 
+                if (!db.Exists<Member>(m => m.Email == "reconciler@example.com"))
+                {
                     db.Insert(new Member
                     {
-                        MemberName = "Rohan Reconciler",
+                        MemberName = "Rohan Jr Reconciler",
                         Email = "reconciler@example.com",
                         Password = PasswordHelper.HashPassword("pass123"),
-                        RoleId = 2,
+                        RoleId = jrRoleId,
                         BatchId = null,
                         PhoneNo = "+91-8888888888",
                         IsActive = true
                     });
+                }
 
+                if (!db.Exists<Member>(m => m.Email == "srreconciler@example.com"))
+                {
+                    db.Insert(new Member
+                    {
+                        MemberName = "Sanya Sr Reconciler",
+                        Email = "srreconciler@example.com",
+                        Password = PasswordHelper.HashPassword("pass123"),
+                        RoleId = srRoleId,
+                        BatchId = null,
+                        PhoneNo = "+91-8888888899",
+                        IsActive = true
+                    });
+                }
+
+                if (!db.Exists<Member>(m => m.Email == "trainee@example.com"))
+                {
                     db.Insert(new Member
                     {
                         MemberName = "Aarav Trainee",
                         Email = "trainee@example.com",
                         Password = PasswordHelper.HashPassword("pass123"),
-                        RoleId = 3,
+                        RoleId = traineeRoleId,
                         BatchId = 1,
                         PhoneNo = "+91-7777777777",
                         IsActive = true
                     });
                 }
 
-                if (db.Count<Progress>() == 0)
+                var trainee = db.Single<Member>(m => m.Email == "trainee@example.com");
+                var jr = db.Single<Member>(m => m.Email == "reconciler@example.com");
+
+                if (db.Count<Progress>() == 0 && trainee != null && jr != null)
                 {
                     db.Insert(new Progress
                     {
-                        MemberId = 3,
+                        MemberId = trainee.MemberId,
                         TopicId = 1,
                         HoursSpent = 4.00m,
                         Status = "Completed",
                         CompletedOn = DateTime.Today.AddDays(-2),
                         JrReconcile = "Approved",
-                        JrReconcilerId = 2,
+                        JrReconcilerId = jr.MemberId,
                         JrApprovedOn = DateTime.UtcNow.AddDays(-1),
-                        SrReconcile = "Pending"
+                        JrRemarks = "Good understanding of ER modeling and foreign keys.",
+                        SrReconcile = "Pending",
+                        IsActive = true
                     });
 
                     db.Insert(new Progress
                     {
-                        MemberId = 3,
+                        MemberId = trainee.MemberId,
                         TopicId = 2,
                         HoursSpent = 5.00m,
                         Status = "Completed",
                         CompletedOn = DateTime.Today.AddDays(-1),
                         JrReconcile = "Pending",
-                        SrReconcile = "Pending"
+                        SrReconcile = "Pending",
+                        IsActive = true
                     });
 
                     db.Insert(new Progress
                     {
-                        MemberId = 3,
+                        MemberId = trainee.MemberId,
                         TopicId = 3,
                         HoursSpent = 3.00m,
                         Status = "In Progress",
                         JrReconcile = "Pending",
-                        SrReconcile = "Pending"
+                        SrReconcile = "Pending",
+                        IsActive = true
                     });
 
                     db.Insert(new Progress
                     {
-                        MemberId = 3,
+                        MemberId = trainee.MemberId,
                         TopicId = 4,
                         HoursSpent = 0.00m,
                         Status = "Not Started",
                         JrReconcile = "Pending",
-                        SrReconcile = "Pending"
+                        SrReconcile = "Pending",
+                        IsActive = true
                     });
                 }
 
-                if (db.Count<Discussion>() == 0)
+                if (db.Count<Discussion>() == 0 && trainee != null && jr != null)
                 {
                     long rootId = db.Insert(new Discussion
                     {
                         BatchId = 1,
                         TopicId = 3,
-                        MemberId = 3,
+                        MemberId = trainee.MemberId,
                         ParentId = null,
-                        Message = "How does server-side paging keep DevExtreme DataGrid fast on large datasets?",
+                        Message = "How does the CL/BL/DB pattern separate responsibilities in Web API?",
                         IsActive = true
                     }, selectIdentity: true);
 
@@ -386,9 +482,9 @@ WHERE m.is_active = 1
                     {
                         BatchId = 1,
                         TopicId = 3,
-                        MemberId = 2,
+                        MemberId = jr.MemberId,
                         ParentId = (int)rootId,
-                        Message = "MySQL executes WHERE filtering, ORDER BY sorting, and LIMIT/OFFSET paging on the server so only the requested page slice travels over HTTP.",
+                        Message = "Controllers handle HTTP and RBAC, BL enforces rules and transactions, and DB executes parameterized SQL queries.",
                         IsActive = true
                     });
                 }

@@ -301,7 +301,7 @@
       ]
     },
     {
-      "name": "5. Discussions & Diagnostics",
+      "name": "5. Discussions",
       "item": [
         {
           "name": "Get Discussion Threads",
@@ -324,27 +324,6 @@
               "raw": "{\n  \"batchId\": 1,\n  \"topicId\": 3,\n  \"parentId\": 1,\n  \"message\": \"Thanks! Should sortBy column names always be whitelisted on the API?\"\n}"
             },
             "url": { "raw": "{{baseUrl}}/api/v1/discussions", "host": ["{{baseUrl}}"], "path": ["api", "v1", "discussions"] }
-          }
-        },
-        {
-          "name": "Diagnostics Info (#if DEBUG)",
-          "request": {
-            "method": "GET",
-            "url": { "raw": "{{baseUrl}}/api/v1/diagnostics/info", "host": ["{{baseUrl}}"], "path": ["api", "v1", "diagnostics", "info"] }
-          }
-        },
-        {
-          "name": "Diagnostics Cached Data (ETag / 304)",
-          "request": {
-            "method": "GET",
-            "url": { "raw": "{{baseUrl}}/api/v1/diagnostics/cached-data", "host": ["{{baseUrl}}"], "path": ["api", "v1", "diagnostics", "cached-data"] }
-          }
-        },
-        {
-          "name": "Diagnostics Not Found Translation (404)",
-          "request": {
-            "method": "GET",
-            "url": { "raw": "{{baseUrl}}/api/v1/diagnostics/not-found-exception", "host": ["{{baseUrl}}"], "path": ["api", "v1", "diagnostics", "not-found-exception"] }
           }
         }
       ]

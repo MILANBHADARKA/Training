@@ -1,10 +1,11 @@
 // Module Name: CLProgressController.cs
-// Purpose: Request/Response controller for progress logging, Jr/Sr reconciliation, and dashboards.
-// Description: Enforces server-side RBAC, reads authenticated MemberId from JWT claims, supports
-//              DevExtreme server-side paging, 2D GROUP BY analytics, and stage-locked reconciliation.
+// Purpose: Request/Response controller for progress CRUD, dual-tier Jr/Sr reconciliation, and dashboards.
+// Description: Enforces separation of duties (Trainee status update vs JrReconciler vs SrReconciler
+//              vs Admin), with non-paged filtered reads (paged API removed).
 // Author: Milan Bhadarka
 
 using System;
+using System.Net;
 using System.Security.Claims;
 using System.Web.Http;
 using TrainingTrackerApiFramework.BL;
@@ -15,50 +16,48 @@ using TrainingTrackerApiFramework.Models.DTO;
 namespace TrainingTrackerApiFramework.Controllers
 {
     /// <summary>
-    /// Manages trainee progress logs, reconciliation approvals, and completion analytics.
+    /// Manages trainee progress CRUD, dual-tier reconciliation approvals, and completion analytics.
     /// </summary>
     [RoutePrefix("api/v1/progress")]
+    [RoleAuthorize]
     public class CLProgressController : ApiController
     {
         private readonly BLProgress _blProgress = new BLProgress();
 
         /// <summary>
-        /// Retrieves server-side paged, filtered, and sorted progress records (auto-scoped for Trainees).
+        /// Retrieves active progress records with optional filters (auto-scoped for Trainees).
         /// </summary>
-        /// <param name="page">1-based page number.</param>
-        /// <param name="pageSize">Records per page.</param>
-        /// <param name="memberId">Optional member filter (ignored/overridden for Trainees).</param>
-        /// <param name="status">Optional status filter ('Not Started', 'In Progress', 'Completed').</param>
-        /// <param name="search">Optional text filter across member, module, or topic.</param>
-        /// <param name="sortBy">Sort key (progressId, memberName, moduleName, topicName, hoursSpent, status).</param>
-        /// <param name="sortDesc">Sort descending flag.</param>
         [HttpGet]
-        [Route("paged")]
-        [RoleAuthorize]
-        public IHttpActionResult GetPaged(
-            int page = 1,
-            int pageSize = 10,
-            int? memberId = null,
-            string? status = null,
-            string? search = null,
-            string? sortBy = "progressId",
-            bool sortDesc = false)
+        [Route("")]
+        public IHttpActionResult GetAll(int? memberId = null, string? status = null, string? search = null)
         {
             var (callerId, callerRole) = GetCallerIdentity();
             int? effectiveMemberId = string.Equals(callerRole, "Trainee", StringComparison.OrdinalIgnoreCase)
                 ? callerId
                 : memberId;
 
-            var paged = _blProgress.GetPagedProgress(page, pageSize, effectiveMemberId, status, search, sortBy, sortDesc);
-            return Ok(Response.Success(paged, "Paged progress records loaded successfully."));
+            var list = _blProgress.GetProgressList(effectiveMemberId, status, search);
+            return Ok(Response.Success(list, $"Loaded {list.Count} progress record(s)."));
         }
 
         /// <summary>
-        /// Lists completed topics awaiting Junior or Senior reconciliation. Restricted to Reconciler/Admin.
+        /// Retrieves a single active progress record by ID (Trainees restricted to own records).
+        /// </summary>
+        [HttpGet]
+        [Route("{id:int}")]
+        public IHttpActionResult GetById(int id)
+        {
+            var (callerId, callerRole) = GetCallerIdentity();
+            var view = _blProgress.GetProgressViewById(id, callerId, callerRole);
+            return Ok(Response.Success(view, $"Progress #{id} retrieved."));
+        }
+
+        /// <summary>
+        /// Lists completed topics awaiting Junior or Senior reconciliation (JrReconciler/SrReconciler/Admin).
         /// </summary>
         [HttpGet]
         [Route("pending")]
-        [RoleAuthorize(Roles = "Reconciler,Admin")]
+        [RoleAuthorize(Roles = "JrReconciler,SrReconciler,Admin")]
         public IHttpActionResult GetPendingReconciliations()
         {
             var pending = _blProgress.GetPendingReconciliations();
@@ -66,11 +65,11 @@ namespace TrainingTrackerApiFramework.Controllers
         }
 
         /// <summary>
-        /// Returns 2-dimensional GROUP BY completion dashboard (Member x Module).
+        /// Returns 2-dimensional GROUP BY completion dashboard (JrReconciler/SrReconciler/Admin).
         /// </summary>
         [HttpGet]
         [Route("dashboard")]
-        [RoleAuthorize]
+        [RoleAuthorize(Roles = "JrReconciler,SrReconciler,Admin")]
         public IHttpActionResult GetDashboard()
         {
             var summary = _blProgress.GetDashboardReport();
@@ -78,10 +77,33 @@ namespace TrainingTrackerApiFramework.Controllers
         }
 
         /// <summary>
-        /// Updates trainee hours spent and topic completion status.
+        /// Manually adds a progress record for a trainee and topic (JrReconciler/SrReconciler/Admin).
         /// </summary>
-        /// <param name="id">Progress record ID.</param>
-        /// <param name="dto">Hours spent and status payload.</param>
+        [HttpPost]
+        [Route("")]
+        [RoleAuthorize(Roles = "JrReconciler,SrReconciler,Admin")]
+        public IHttpActionResult CreateProgress([FromBody] dtoCreateProgress dto)
+        {
+            var created = _blProgress.CreateProgress(dto);
+            return Content(HttpStatusCode.Created, Response.Success(created, $"Progress #{created.ProgressId} saved."));
+        }
+
+        /// <summary>
+        /// Updates hours spent and status on behalf of a trainee (JrReconciler/SrReconciler/Admin).
+        /// </summary>
+        [HttpPut]
+        [Route("{id:int}")]
+        [RoleAuthorize(Roles = "JrReconciler,SrReconciler,Admin")]
+        public IHttpActionResult UpdateByStaff(int id, [FromBody] dtoProgressUpdate dto)
+        {
+            var (callerId, callerRole) = GetCallerIdentity();
+            var updated = _blProgress.UpdateProgressStatus(id, dto, callerId, callerRole);
+            return Ok(Response.Success(updated, $"Progress #{id} updated by {callerRole}."));
+        }
+
+        /// <summary>
+        /// Updates trainee's own hours spent and topic completion status (Trainee or Admin).
+        /// </summary>
         [HttpPut]
         [Route("{id:int}/status")]
         [RoleAuthorize(Roles = "Trainee,Admin")]
@@ -93,23 +115,43 @@ namespace TrainingTrackerApiFramework.Controllers
         }
 
         /// <summary>
-        /// Approves or rejects Junior/Senior reconciliation stage, enforcing Completed -> Jr -> Sr order.
+        /// Approves or rejects Junior reconciliation tier with optional remarks (JrReconciler/Admin).
         /// </summary>
-        /// <param name="id">Progress record ID.</param>
-        /// <param name="dto">Reconciliation tier and decision payload.</param>
         [HttpPut]
-        [Route("{id:int}/reconcile")]
-        [RoleAuthorize(Roles = "Reconciler,Admin")]
-        public IHttpActionResult Reconcile(int id, [FromBody] dtoReconcileProgress dto)
+        [Route("{id:int}/reconcile/junior")]
+        [RoleAuthorize(Roles = "JrReconciler,Admin")]
+        public IHttpActionResult ReconcileJunior(int id, [FromBody] dtoReconcileDecision dto)
         {
             var (reconcilerId, _) = GetCallerIdentity();
-            var updated = _blProgress.Reconcile(id, dto, reconcilerId);
-            return Ok(Response.Success(updated, $"{dto.Tier} reconciliation marked '{dto.Decision}'."));
+            var updated = _blProgress.ReconcileJunior(id, dto, reconcilerId);
+            return Ok(Response.Success(updated, $"Junior reconciliation marked '{dto.Decision}'."));
         }
 
         /// <summary>
-        /// Extracts caller MemberId and RoleName from verified JWT ClaimsPrincipal.
+        /// Approves or rejects Senior reconciliation tier with optional remarks (SrReconciler/Admin).
         /// </summary>
+        [HttpPut]
+        [Route("{id:int}/reconcile/senior")]
+        [RoleAuthorize(Roles = "SrReconciler,Admin")]
+        public IHttpActionResult ReconcileSenior(int id, [FromBody] dtoReconcileDecision dto)
+        {
+            var (reconcilerId, _) = GetCallerIdentity();
+            var updated = _blProgress.ReconcileSenior(id, dto, reconcilerId);
+            return Ok(Response.Success(updated, $"Senior reconciliation marked '{dto.Decision}'."));
+        }
+
+        /// <summary>
+        /// Soft-deletes a progress record (JrReconciler/SrReconciler/Admin).
+        /// </summary>
+        [HttpDelete]
+        [Route("{id:int}")]
+        [RoleAuthorize(Roles = "JrReconciler,SrReconciler,Admin")]
+        public IHttpActionResult Delete(int id)
+        {
+            _blProgress.DeleteProgress(id);
+            return Ok(Response.Success(new { ProgressId = id, IsActive = false }, $"Progress #{id} deactivated."));
+        }
+
         private (int MemberId, string RoleName) GetCallerIdentity()
         {
             var identity = User.Identity as ClaimsIdentity;

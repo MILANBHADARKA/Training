@@ -1,7 +1,7 @@
 // Module Name: BLBatch.cs
-// Purpose: Business logic for batch CRUD, V2 projection, DevExtreme paging, and module assignments.
-// Description: Implements the 6-stage BL lifecycle, transactional batch_modules progress seeding,
-//              MemoryCache management, and server-side paged batch queries via DbBatch.
+// Purpose: Business logic for batch CRUD, V2 projection, my-batch lookup, and module assignments.
+// Description: Implements the 6-stage BL lifecycle, post-commit CacheHelper invalidation,
+//              dynamic Trainee role lookup, and safe batch-module unassign guards.
 // Author: Milan Bhadarka
 
 using System;
@@ -26,13 +26,6 @@ namespace TrainingTrackerApiFramework.BL
         /// <summary>
         /// Retrieves all active batches using server-side MemoryCache.
         /// </summary>
-        /// <remarks>
-        /// Called from: CLBatchController.GetAll()
-        /// Process Logic:
-        /// 1. Checks CacheHelper for cached active batch list.
-        /// 2. Queries MySQL on cache miss and caches for 60 seconds.
-        /// </remarks>
-        /// <returns>List of active Batch POCOs.</returns>
         public List<Batch> GetAllActive()
         {
             return CacheHelper.GetOrSet(AllBatchesCacheKey, () =>
@@ -47,41 +40,30 @@ namespace TrainingTrackerApiFramework.BL
         /// <summary>
         /// Retrieves enriched Version 2.0 batch metrics including trainee and assigned module counts.
         /// </summary>
-        /// <remarks>
-        /// Called from: CLBatchV2Controller.GetAllV2()
-        /// Process Logic:
-        /// 1. Queries Batches, active Trainees, and BatchModules.
-        /// 2. Projects into dtoBatchV2 contracts.
-        /// </remarks>
-        /// <returns>List of dtoBatchV2 items.</returns>
         public List<dtoBatchV2> GetAllBatchesV2()
         {
             using (var db = DbConnectionHelper.OpenOrmLiteConnection())
             {
                 var batches = db.Select<Batch>();
-                var trainees = db.Select<Member>(m => m.IsActive && m.RoleId == 3);
+                var traineeRole = db.Single<Role>(r => r.RoleName == "Trainee");
+                var trainees = traineeRole == null
+                    ? new List<Member>()
+                    : db.Select<Member>(m => m.IsActive && m.RoleId == traineeRole.RoleId);
                 var mappings = db.Select<BatchModule>();
 
-                return batches.Select(b =>
+                return batches.Select(b => new dtoBatchV2
                 {
-                    int traineeCount = trainees.Count(t => t.BatchId == b.BatchId);
-                    int moduleCount = mappings.Count(bm => bm.BatchId == b.BatchId);
-                    string label = !b.IsActive
+                    BatchId = b.BatchId,
+                    BatchName = b.BatchName,
+                    BatchCode = $"BATCH-{b.BatchId:D4}",
+                    TotalTrainees = trainees.Count(t => t.BatchId == b.BatchId),
+                    AssignedModulesCount = mappings.Count(bm => bm.BatchId == b.BatchId),
+                    StartDate = b.StartDate,
+                    EndDate = b.EndDate,
+                    StatusLabel = !b.IsActive
                         ? "Archived"
-                        : (b.EndDate.HasValue && b.EndDate.Value.Date < DateTime.Today ? "Completed" : "Active - In Progress");
-
-                    return new dtoBatchV2
-                    {
-                        BatchId = b.BatchId,
-                        BatchName = b.BatchName,
-                        BatchCode = $"BATCH-{b.BatchId:D4}",
-                        TotalTrainees = traineeCount,
-                        AssignedModulesCount = moduleCount,
-                        StartDate = b.StartDate,
-                        EndDate = b.EndDate,
-                        StatusLabel = label,
-                        ApiVersion = "v2.0"
-                    };
+                        : (b.EndDate.HasValue && b.EndDate.Value.Date < DateTime.Today ? "Completed" : "Active - In Progress"),
+                    ApiVersion = "v2.0"
                 }).ToList();
             }
         }
@@ -95,19 +77,30 @@ namespace TrainingTrackerApiFramework.BL
             {
                 var batch = db.Single<Batch>(b => b.BatchId == id && b.IsActive);
                 if (batch == null)
-                {
                     throw new KeyNotFoundException($"Batch ID {id} was not found.");
-                }
                 return batch;
             }
         }
 
         /// <summary>
-        /// Retrieves a server-side filtered, sorted, and paginated slice of active batches.
+        /// Retrieves the caller's own assigned batch, or null if unassigned.
         /// </summary>
-        public dtoPagedResult<Batch> GetPagedBatches(int page, int pageSize, string? search, string? sortBy, bool sortDesc)
+        public Batch? GetMyBatch(int memberId)
         {
-            return DbBatch.GetPagedBatches(page, pageSize, search, sortBy, sortDesc);
+            using (var db = DbConnectionHelper.OpenOrmLiteConnection())
+            {
+                var member = db.Single<Member>(m => m.MemberId == memberId && m.IsActive);
+                if (member?.BatchId == null) return null;
+                return db.Single<Batch>(b => b.BatchId == member.BatchId.Value && b.IsActive);
+            }
+        }
+
+        /// <summary>
+        /// Retrieves active modules assigned to a batch along with topic counts.
+        /// </summary>
+        public List<dtoBatchModuleView> GetBatchModules(int batchId)
+        {
+            return DbBatch.GetBatchModules(batchId);
         }
 
         /// <summary>
@@ -117,16 +110,19 @@ namespace TrainingTrackerApiFramework.BL
         {
             ValidateBeforePresave(dto);
 
+            Batch batch;
             using (var db = DbConnectionHelper.OpenOrmLiteConnection())
             using (var trans = db.OpenTransaction())
             {
-                Batch batch = Presave(db, dto);
+                batch = Presave(db, dto);
                 ValidateBeforeSave(db, batch);
                 Save(db, batch);
                 AfterSave(db, batch);
                 trans.Commit();
-                return batch;
             }
+
+            CacheHelper.Invalidate(AllBatchesCacheKey);
+            return batch;
         }
 
         /// <summary>
@@ -150,24 +146,50 @@ namespace TrainingTrackerApiFramework.BL
         }
 
         /// <summary>
+        /// Unassigns a module from a batch if no approved trainee history exists.
+        /// </summary>
+        public void UnassignModule(int batchId, int moduleId)
+        {
+            using (var db = DbConnectionHelper.OpenOrmLiteConnection())
+            using (var trans = db.OpenTransaction())
+            {
+                var mapping = db.Single<BatchModule>(bm => bm.BatchId == batchId && bm.ModuleId == moduleId);
+                if (mapping == null)
+                    throw new KeyNotFoundException($"Module #{moduleId} is not assigned to Batch #{batchId}.");
+
+                var topicIds = db.Select<Topic>(t => t.ModuleId == moduleId).Select(t => t.TopicId).ToList();
+                if (topicIds.Count > 0)
+                {
+                    var memberIds = db.Select<Member>(m => m.BatchId == batchId).Select(m => m.MemberId).ToList();
+                    if (memberIds.Count > 0 && db.Exists<Progress>(p =>
+                        p.IsActive &&
+                        Sql.In(p.MemberId, memberIds) &&
+                        Sql.In(p.TopicId, topicIds) &&
+                        (p.JrReconcile == "Approved" || p.SrReconcile == "Approved")))
+                    {
+                        throw new InvalidOperationException("Cannot unassign module because trainees already have approved progress history for it.");
+                    }
+                }
+
+                db.DeleteById<BatchModule>(mapping.BatchModuleId);
+                trans.Commit();
+            }
+        }
+
+        /// <summary>
         /// Stage 1 (Batch): Validates dtoBatch rules and date bounds.
         /// </summary>
         public void ValidateBeforePresave(dtoBatch dto)
         {
             ValidationHelper.ValidateDto(dto);
             if (dto.EndDate.HasValue && dto.EndDate.Value.Date < dto.StartDate.Date)
-            {
                 throw new ArgumentException("EndDate cannot be earlier than StartDate.");
-            }
         }
 
         /// <summary>
         /// Stage 1 (Assign): Validates dtoAssignBatchModule properties.
         /// </summary>
-        public void ValidateBeforePresave(dtoAssignBatchModule dto)
-        {
-            ValidationHelper.ValidateDto(dto);
-        }
+        public void ValidateBeforePresave(dtoAssignBatchModule dto) => ValidationHelper.ValidateDto(dto);
 
         /// <summary>
         /// Stage 2 (Batch): Maps dtoBatch onto a new or loaded Batch POCO.
@@ -176,9 +198,7 @@ namespace TrainingTrackerApiFramework.BL
         {
             Batch? existing = dto.BatchId > 0 ? db.SingleById<Batch>(dto.BatchId) : null;
             if (dto.BatchId > 0 && (existing == null || !existing.IsActive))
-            {
                 throw new KeyNotFoundException($"Active Batch ID {dto.BatchId} was not found.");
-            }
 
             Batch target = existing ?? new Batch { CreatedAt = DateTime.UtcNow, IsActive = true };
             target.BatchName = dto.BatchName.Trim();
@@ -207,9 +227,7 @@ namespace TrainingTrackerApiFramework.BL
         public void ValidateBeforeSave(IDbConnection db, Batch batch)
         {
             if (db.Exists<Batch>(b => b.BatchName == batch.BatchName && b.BatchId != batch.BatchId))
-            {
                 throw new InvalidOperationException($"Batch '{batch.BatchName}' already exists.");
-            }
         }
 
         /// <summary>
@@ -218,19 +236,13 @@ namespace TrainingTrackerApiFramework.BL
         public void ValidateBeforeSave(IDbConnection db, BatchModule mapping)
         {
             if (!db.Exists<Batch>(b => b.BatchId == mapping.BatchId && b.IsActive))
-            {
                 throw new KeyNotFoundException($"Active Batch ID {mapping.BatchId} was not found.");
-            }
 
             if (!db.Exists<Module>(m => m.ModuleId == mapping.ModuleId && m.IsActive))
-            {
                 throw new KeyNotFoundException($"Active Module ID {mapping.ModuleId} was not found.");
-            }
 
             if (db.Exists<BatchModule>(bm => bm.BatchId == mapping.BatchId && bm.ModuleId == mapping.ModuleId))
-            {
                 throw new InvalidOperationException("This module is already assigned to the specified batch.");
-            }
         }
 
         /// <summary>
@@ -239,14 +251,9 @@ namespace TrainingTrackerApiFramework.BL
         public void Save(IDbConnection db, Batch batch)
         {
             if (batch.BatchId == 0)
-            {
-                long id = db.Insert(batch, selectIdentity: true);
-                batch.BatchId = (int)id;
-            }
+                batch.BatchId = (int)db.Insert(batch, selectIdentity: true);
             else
-            {
                 db.Update(batch);
-            }
         }
 
         /// <summary>
@@ -254,24 +261,23 @@ namespace TrainingTrackerApiFramework.BL
         /// </summary>
         public void Save(IDbConnection db, BatchModule mapping)
         {
-            long id = db.Insert(mapping, selectIdentity: true);
-            mapping.BatchModuleId = (int)id;
+            mapping.BatchModuleId = (int)db.Insert(mapping, selectIdentity: true);
         }
 
         /// <summary>
-        /// Stage 5 (Batch): Invalidates cached active batch list after mutation.
+        /// Stage 5 (Batch): Post-save hook (cache eviction runs strictly after trans.Commit()).
         /// </summary>
-        public void AfterSave(IDbConnection db, Batch batch)
-        {
-            CacheHelper.Invalidate(AllBatchesCacheKey);
-        }
+        public void AfterSave(IDbConnection db, Batch batch) { }
 
         /// <summary>
         /// Stage 5 (Assign): Seeds missing Progress rows for active Trainees in the batch.
         /// </summary>
         public void AfterSave(IDbConnection db, BatchModule mapping)
         {
-            var trainees = db.Select<Member>(m => m.IsActive && m.RoleId == 3 && m.BatchId == mapping.BatchId);
+            var traineeRole = db.Single<Role>(r => r.RoleName == "Trainee");
+            if (traineeRole == null) return;
+
+            var trainees = db.Select<Member>(m => m.IsActive && m.RoleId == traineeRole.RoleId && m.BatchId == mapping.BatchId);
             var topics = db.Select<Topic>(t => t.IsActive && t.ModuleId == mapping.ModuleId);
 
             foreach (var trainee in trainees)
@@ -287,7 +293,8 @@ namespace TrainingTrackerApiFramework.BL
                             HoursSpent = 0.00m,
                             Status = "Not Started",
                             JrReconcile = "Pending",
-                            SrReconcile = "Pending"
+                            SrReconcile = "Pending",
+                            IsActive = true
                         });
                     }
                 }
@@ -303,9 +310,7 @@ namespace TrainingTrackerApiFramework.BL
             {
                 var batch = db.SingleById<Batch>(batchId);
                 if (batch == null || !batch.IsActive)
-                {
                     throw new KeyNotFoundException($"Active Batch ID {batchId} was not found.");
-                }
 
                 batch.IsActive = false;
                 batch.UpdatedAt = DateTime.UtcNow;

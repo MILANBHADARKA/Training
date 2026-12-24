@@ -102,7 +102,7 @@ namespace TrainingTrackerApiFramework
             config.EnableSwagger(c =>
             {
                 c.SingleApiVersion("v1", "Training & Reconcile Tracker API (.NET Framework 4.8)")
-                 .Description("Enterprise N-Tier Web API (CL*Controller -> BL* Lifecycle -> Db* MySQL + App.config + PBKDF2 + JWT + DevExtreme Paging).")
+                 .Description("TrainingTracker")
                  .Contact(cc => cc.Name("Milan Bhadarka"));
 
                 c.ResolveConflictingActions(apiDescriptions => apiDescriptions.First());

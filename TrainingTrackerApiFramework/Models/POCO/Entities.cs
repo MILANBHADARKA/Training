@@ -24,11 +24,17 @@ namespace TrainingTrackerApiFramework.Models.POCO
         public int RoleId { get; set; }
 
         /// <summary>
-        /// Gets or sets unique role name (Admin, Reconciler, Trainee).
+        /// Gets or sets unique role name (Admin, JrReconciler, SrReconciler, Trainee).
         /// </summary>
         [Required]
         [Alias("role_name")]
         public string RoleName { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Gets or sets soft-delete active flag.
+        /// </summary>
+        [Alias("is_active")]
+        public bool IsActive { get; set; } = true;
     }
 
     /// <summary>
@@ -362,6 +368,12 @@ namespace TrainingTrackerApiFramework.Models.POCO
         public DateTime? JrApprovedOn { get; set; }
 
         /// <summary>
+        /// Gets or sets Junior reconciler approval/rejection remarks.
+        /// </summary>
+        [Alias("jr_remarks")]
+        public string? JrRemarks { get; set; }
+
+        /// <summary>
         /// Gets or sets Senior reconciler member ID.
         /// </summary>
         [Alias("sr_reconciler_id")]
@@ -372,6 +384,18 @@ namespace TrainingTrackerApiFramework.Models.POCO
         /// </summary>
         [Alias("sr_approved_on")]
         public DateTime? SrApprovedOn { get; set; }
+
+        /// <summary>
+        /// Gets or sets Senior reconciler approval/rejection remarks.
+        /// </summary>
+        [Alias("sr_remarks")]
+        public string? SrRemarks { get; set; }
+
+        /// <summary>
+        /// Gets or sets soft-delete active flag.
+        /// </summary>
+        [Alias("is_active")]
+        public bool IsActive { get; set; } = true;
 
         /// <summary>
         /// Gets or sets creation timestamp.
